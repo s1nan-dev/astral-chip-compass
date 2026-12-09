@@ -146,7 +146,7 @@ class Move:
 class Demotion:
     """收入降档：标了推荐、可选的收入类筹码，只按剩下几次兑现折算扣掉的比例 cut（parts.IncomeCut.left_cut，不含满 3 星、
     晚拿银行卡的减半）不小于 [scheme] income_demote，按低一档排。
-    tier：当作哪一档（推荐降成可选为 "second"；可选降成未标记为 None）。brief：剩下多少兑现机会（「星光只剩 1 次兑现」，
+    tier：当作哪一档（推荐降成可选为 "second"；可选降成未标记为 None）。brief：剩下多少兑现机会（「星光只剩约 1 次兑现」，
     parts.IncomeCut）；reason：收入折算那一项的整句。位次照写原来的档。"""
 
     tier: str | None
@@ -582,7 +582,7 @@ def _scheme_percents(db: DB, evals: list[ChipEval], reroll: RerollEval | None, o
 
 def demotion(db: DB, scorer: Scorer, e: ChipEval, place: Place) -> Demotion | None:
     """收入降档：标了推荐、可选的候选，只按剩下几次兑现折算的那一层扣掉的比例（parts.income_cut 的 left_cut：星光、星币按
-    剩余轮次或进度折算，扣分 ÷ 筹码的正分，不含成长分，和折算同一个基数）不小于 rules.toml [scheme] income_demote 时按低一档
+    之后预计还有的轮次奖励次数、轮数折算，扣分 ÷ 筹码的正分，不含成长分，和折算同一个基数）不小于 rules.toml [scheme] income_demote 时按低一档
     排（推荐当可选、可选当未标记）。满 3 星后非经济型角色收入再减半、晚拿的银行卡再减半，这两层照旧算进总分，但不算进这个
     比例：满 3 星不等于收入快用不上（第 7 轮刚满 3 星时还有好几次兑现）。轮次未知时没有剩余兑现那一层，不降档。
     必选不扣收入折算，也不降档；不选不降。比较按 tie_key。"""

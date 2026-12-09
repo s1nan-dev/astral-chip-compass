@@ -17,7 +17,8 @@ data/ 里的 JSON 就是游戏数据本身：游戏更新后直接改 JSON。
   否则 school 为 null；地图专属的筹码写所属地图，别的不写）；removed 里没有现役筹码；
 - 标记为地图直接发放（granted）的筹码要有所属地图；
 - 角色（heroes.json）：角色名、编号（id）不重复；四个职业的权重写全；aliases 包含 name、full_name、title、en；有繁体名
-  （hant）、繁体称号（hant_title，有 title 时）、繁体全名（hant_full_name，full_name 和 name 不同时）；
+  （hant）、繁体称号（hant_title，有 title 时）、繁体全名（hant_full_name，full_name 和 name 不同时）；写了满级属性（max，
+  合作挑战等级 6、3 星时的攻防血和移速加成）时四项都是非负整数，攻、防、生命不小于 0 星的值；
   group 取六类之一（和 mechanics/characters.md 第三章一致，决定三处角色下拉框的先后和审查清单的分节）；
 - 繁体名和同一类里别的项目的名字、旧名、繁体名归一化以后撞车时报出来（认名字时只会认成一个）；
 - 同系列筹码表（data/series.toml）写全：图标相同的筹码两两都要写一对 [[pair]]，每一对都要写 reason；
@@ -297,6 +298,39 @@ def check_chip_aliases(base: Path, db) -> list[str]:
     return chip_alias_problems(chips_list(base))
 
 
+# 满级属性（heroes.json 的 max）的四项：键 → 不能小于 0 星的哪一项（移速是加成值，从 0 起算）
+MAX_PARTS = (("atk", "atk"), ("def", "def"), ("hp", "hp"), ("move", None))
+
+
+def _max_problems(name: str, hero: dict, maxed) -> list[str]:
+    """一名角色的满级属性（max）写得不对的地方：不是表、缺项或多写了项、某一项不是非负整数、攻防生命比 0 星还小。
+
+    合作挑战等级 6、3 星时等级奖励全部拿到，攻、防、生命只会比 0 星多，写小了就是抄错了。
+    """
+    if not isinstance(maxed, dict):
+        return [f"{HEROES}：角色「{name}」的满级属性（max）应是一个表（atk、def、hp、move 四项），现为 {_shown(maxed)}。"]
+    problems = []
+    keys = [k for k, _ in MAX_PARTS]
+    lack = [k for k in keys if k not in maxed]
+    extra = [k for k in maxed if k not in keys]
+    if lack:
+        problems.append(f"{HEROES}：角色「{name}」的满级属性（max）缺「{'」「'.join(lack)}」："
+                        f"atk、def、hp、move 四项都要写，请补齐。")
+    if extra:
+        problems.append(f"{HEROES}：角色「{name}」的满级属性（max）应只写 atk、def、hp、move 四项，"
+                        f"多了「{'」「'.join(map(str, extra))}」，请删掉。")
+    for key, base_key in MAX_PARTS:
+        if key not in maxed:
+            continue
+        value = maxed[key]
+        if not _is_int(value) or value < 0:
+            problems.append(f"{HEROES}：角色「{name}」的满级属性 max 的 {key} 应为非负整数，现为 {_shown(value)}。")
+        elif base_key is not None and _is_int(hero.get(base_key)) and value < hero[base_key]:
+            problems.append(f"{HEROES}：角色「{name}」的满级属性 max 的 {key} 是 {value}，比 0 星的 {base_key}"
+                            f"（{hero[base_key]}）还小：等级奖励只会往上加，请照游戏资料改。")
+    return problems
+
+
 def hero_problems(heroes: list) -> list[str]:
     """heroes.json 里手改时容易只改一处的地方，返回要改的地方：
 
@@ -305,7 +339,9 @@ def hero_problems(heroes: list) -> list[str]:
     - aliases 包含 name、full_name、title、en：按名字认角色时用它，改了称号、英文名时要一起改；
     - group 取六类之一（HERO_GROUPS，和 mechanics/characters.md 第三章一致）：它决定三处角色下拉框的先后和审查清单的分节；
     - 有游戏繁体中文界面里的名字（hant）、称号（hant_title，写了 title 时）、全名（hant_full_name，full_name 和 name
-      不同时）：没写时程序照常载入，只是繁体的游戏画面上认不出这种写法。
+      不同时）：没写时程序照常载入，只是繁体的游戏画面上认不出这种写法；
+    - 满级属性（max，合作挑战等级 6、3 星时的攻防血和移速加成，可以不写）：四项都是非负整数，攻、防、生命不小于 0 星的
+      值（等级奖励只会往上加，写小了就是抄错了）。
     """
     problems: list[str] = []
     count: dict[str, int] = {}
@@ -342,6 +378,9 @@ def hero_problems(heroes: list) -> list[str]:
             if lack:
                 problems.append(f"{HEROES}：角色「{name}」的 weights 缺「{'」「'.join(lack)}」，"
                                 f"{'、'.join(CLASSES)} 四个职业的权重都要写。")
+        maxed = h.get("max")
+        if maxed is not None:
+            problems += _max_problems(name, h, maxed)
         aliases = h.get("aliases")
         if isinstance(aliases, list):
             want = dict.fromkeys(v for v in (h.get(k) for k in ("name", "full_name", "title", "en")) if isinstance(v, str) and v)

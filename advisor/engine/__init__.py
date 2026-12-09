@@ -66,7 +66,7 @@ from .advice_text import (BOT_MARK, CHAIN_NOTE, CHANCE_OVER, CHANCE_UNDER, DESC_
 from .chances import (HEAL_ADVANCE_ORIGIN, HEAL_ADVANCE_REASON, HEAL_ADVANCE_SHORT, HEAL_DISCOUNT_ORIGIN,
                       HEAL_DISCOUNT_REASON, HEAL_DISCOUNT_SHORT)
 from .context import (REROLL_MARGIN, Cache, PicksLeft, Plan, hero_classes, hero_tendency, plan_of, pool_and_dists,
-                      reward_rounds_left)
+                      reach_rate, reward_rounds_left, rewards_ahead, rounds_ahead)
 from .lookahead import (CLASS_SHIFT_REASON, CLASS_SHIFT_SHOP_REASON, CLASS_SHIFT_SHOP_SHORT, CLASS_SHIFT_SHORT,
                         TIER_AHEAD_REASON, TIER_AHEAD_SHORT, TierAhead)
 from .parts import (ADOPTED_GONE_REASON, ADOPTED_LEFT_REASON, ADOPTED_SHORT, DEFAULT_SCHEME, EXEMPT_OWNED_NOTE,

@@ -24,6 +24,7 @@ from advisor.data import (
     TeammateRule,
     _merge_players,
     load_db,
+    transform_targets,
 )
 from advisor.engine import (
     CLASS_SHIFT_REASON,
@@ -42,6 +43,7 @@ from advisor.engine import (
     hero_tendency,
     mutator_notes,
     reward_rounds_left,
+    rewards_ahead,
 )
 from advisor.engine import parts as engine_parts
 from advisor.engine.advice_text import free_short
@@ -990,6 +992,13 @@ class BaselineScenarioTest(PlayerBase):
         late = Scorer(self.db, State(hero="照", round=3)).parts("银行卡-余额少", (), 3)
         self.assertEqual([p.score for p in early if p.label == "玩家思路"], [40])
         self.assertFalse(any(p.label == "玩家思路" for p in late))
+        # 轮次（max_round、min_round 成对）：「技能依赖」的额外电池第 6 轮以前 +45、第 7 轮起 +15，轮次已知时恰好命中一条；
+        # 轮次未知时只命中 max_round 那条（min_round 未知时视为不满足）
+        battery = [r for r in self.db.trait_rules["技能依赖"] if r.chips == {"额外电池"}]
+        self.assertEqual(sorted((r.score, r.max_round, r.min_round) for r in battery), [(15, None, 7), (45, 6, None)])
+        for rnd, want in ((6, [45]), (7, [15]), (11, [15]), (None, [45])):
+            with self.subTest(rnd=rnd):
+                self.assertEqual([r.score for r in battery if r.applies(None, frozenset(), rnd)], want)
         # 地图（maps）：现在的默认推荐没有限定地图的规则，用测试里造的一段玩家思路
         ps = _merge_players("邦妮", [{"hero": "邦妮", "source": "攻略", "rule": [
             {"chips": ["大背包"], "maps": ["水乡古镇"], "score": 40, "reason": "筹码方案：测试用的限定地图规则"},
@@ -1107,9 +1116,10 @@ class SynergyTableTest(Base):
     def test_heal_sources_listed_together(self):
         # 看重治愈层数的规则，要把同样每回合产出治愈层数的维生素药丸、可口糖果一起列上（容易漏掉）：同一个角色、同一来源、
         # 同样的条件和加减方向的规则里要有这两张。分值可以分开写（多萝西的紧急治疗之后每回合开始恢复一次生命，比只在出牌、
-        # 获得卡牌时给治愈的两张多加；米米的维生素药丸另有一条扣得更多）
+        # 获得卡牌时给治愈的两张多加）
         def key(r):
-            return (r.origin, r.score > 0, r.maps, r.needs_owned, r.max_round, r.difficulty, r.needs_source, r.without_source)
+            return (r.origin, r.score > 0, r.maps, r.needs_owned, r.max_round, r.min_round, r.difficulty, r.needs_source,
+                    r.without_source)
 
         for hero, hs in self.db.hero_synergy.items():
             for rule in hs.rules:
@@ -1139,8 +1149,11 @@ class SynergyTableTest(Base):
     def test_granted_chips_not_scored_as_candidates(self):
         # 只靠发放、不进三选一的筹码（granted：龙宫游乐园的四张，决赛大赛场的畸变组件发放的电击枪、原初意识）不作为候选
         # 给分：特性规则、角色专属规则、默认推荐、组合和队友调分的候选里都没有它们。已持有它们时给别的
-        # 筹码加分的规则照写（组合的 owned）：发放的筹码同样在已有筹码里
-        granted = {c.name for c in self.db.chips.values() if c.granted}
+        # 筹码加分的规则照写（组合的 owned）：发放的筹码同样在已有筹码里。
+        # 例外是转变方向（异变图书馆未解的形态变成的四个）：在选转变方向的界面上互相比，要有特性规则
+        targets = set(transform_targets(self.db))
+        self.assertEqual(targets, {"魔法扫帚", "小白鸟", "仪礼剑", "花型头饰"})
+        granted = {c.name for c in self.db.chips.values() if c.granted} - targets
         self.assertLessEqual({"电击枪", "原初意识"}, granted)
         found = [(h, r.origin, sorted(r.chips & granted)) for h, r in self.all_rules() if r.chips & granted]
         found += [(h, "档位", c) for h, ps in self.db.player_synergy.items() for c in ps.tiers if c in granted]
@@ -1343,7 +1356,9 @@ class SourceRuleTest(Base):
         # 赛克斯还没有探天卫星（rules.toml [sources] 轨道炮）时角色专属规则另扣 55：她的技能不产生效果牌，复制不到什么
         self.assertEqual(self.auto("赛克斯", "魔法箭袋", use_player=False),
                          [("效果牌伤害", 50), ("标记受益", self.rest(30, top=50)), ("角色", -55)])
-        self.assertEqual(self.auto("小町", "忍术飞镖"), [("效果牌伤害", 60), ("多出效果牌", self.rest(30, top=60))])
+        # 小町还没有补牌来源（探天卫星、魔法秘典）时另扣 15：手里的效果牌不够打，出牌数 +1 常用不满
+        self.assertEqual(self.auto("小町", "忍术飞镖"),
+                         [("效果牌伤害", 60), ("多出效果牌", self.rest(30, top=60)), ("角色", -15)])
         # 实例（由推荐基准 offers35/01341 改的）：阿兰娜 3 星、第 11 轮，已有三叉戟：不管队友里有没有邦妮都首推鹰眼瞄具。
         # 基准里那一局另有紫色飞星（已进入星光）：选择鹰眼瞄具以后治愈流派不再出现，推荐流派扣分，两种队友都首推夹心饼干-美味。
         # 基准里剩 5 次刷新；这一局之后的三选一不到 1 次，多出来的刷新按可以连着刷估值、首推会是刷新，这里比的是候选之间，
@@ -1504,7 +1519,7 @@ class PicksLeftTest(Base):
     # 一局的任务和筹码商店三选一（data/maps.json 的 chip_tasks 按现役地图取平均，见 engine/context.py 的 _picks_left）：
     # 按测试钉死的「今天」2026-10-10（tests/__init__.py 的 ACC_TODAY，不是资料日期）算，现役 9 张图 —— 异变图书馆 4、
     # 龙宫游乐园 4、幽魂暗巷 4、园林中庭 4、森秋幻境 4、星趴·梦想号 3、御魂庆典 3、水乡古镇 3、魔法学院 3，合计 32，平均 32/9。
-    # 异变图书馆开放到 2026-10-14（until），2026-10-15 起现役 8 张图、28/8 = 3.5。
+    # 异变图书馆开放到 2027-01-11（until），2027-01-12 起现役 8 张图、28/8 = 3.5。
     TASKS_AVG = 32 / 9
     PER_GAME = TASKS_AVG * 1.0 + 1.0  # × task_rate + 筹码商店
 
@@ -1518,7 +1533,7 @@ class PicksLeftTest(Base):
         self.assertEqual(p.levelups, 3)
         self.assertAlmostEqual(p.total, 3 + self.PER_GAME)
         cfg = self.db.rules["picks"]
-        self.assertEqual(cfg["end_round"], 13)
+        self.assertEqual(cfg["end_round"], 11)
 
     def test_counts_down_with_stars_and_owned(self):
         self.assertAlmostEqual(self.picks(star=1).total, 2 + self.PER_GAME)  # 刚升到 1 星的三选一
@@ -1633,7 +1648,7 @@ class LateFloorTest(Base):
 
     def test_parameters(self):
         cfg = self.db.rules["picks"]
-        self.assertEqual((cfg["late_rate"], cfg["late_from"], cfg["end_round"]), (0.2, 0.5, 13))
+        self.assertEqual((cfg["late_rate"], cfg["late_from"], cfg["end_round"]), (0.2, 0.5, 11))
 
     def test_without_progress(self):
         # 没读到当前格：C = 16 − 1 = 15。第 10 轮：(max(0.5 × 15, 10) + 15) ÷ 2 − 10 = 2.5；第 5 轮：最早按半个进度上限
@@ -1664,14 +1679,14 @@ class LateFloorTest(Base):
     def test_round_unknown_and_lower_stars(self):
         # 轮次读不出：不加下限（同不按 end_round 收窄），份额用完就是 0
         self.assertEqual(self.picks(round=None).total, 0.0)
-        # 0～2 星不加：2 星第 12 轮只剩 1 次升星（份额用完、按第 13 轮收窄）
+        # 0～2 星不加：2 星第 12 轮只剩 1 次升星（份额用完、按 end_round 收窄到 0）
         p = self.picks(star=2, round=12, owned=self.OWNED[:5])
         self.assertEqual((p.levelups, p.extras, p.total), (1, 0.0, 1.0))
 
     def test_only_raises(self):
-        # 份额还没用完、收窄以后仍高于下限时照旧：3 星第 9 轮、只有 3 个筹码（3 次升星），收窄后 4 × 4/12 = 1.33 > 下限
+        # 份额还没用完、收窄以后仍高于下限时照旧：3 星第 9 轮、只有 3 个筹码（3 次升星），收窄后 4 × 2/10 = 0.8 > 下限
         p = self.picks(round=9, owned=self.OWNED[:3])
-        self.assertAlmostEqual(p.extras, 4 * (13 - 9) / 12)
+        self.assertAlmostEqual(p.extras, 4 * (11 - 9) / 10)
         self.assertGreater(p.extras, self.floor((max(7.5, 9) + 15) / 2 - 9))
 
     def test_reroll_and_lookahead_follow(self):
@@ -1875,7 +1890,7 @@ class EndlessPendingPicksTest(Base):
 
     def test_given_is_not_task_or_shop(self):
         """额外那次给了以后（State.endless_given）：它不是任务和筹码商店的三选一，推算「已经有过几次」时扣掉。轮次待识别
-        （不按第 13 轮收窄），魔法学院一局的任务和商店是 3 × task_rate + shop = 4 次。"""
+        （不按 end_round 收窄），魔法学院一局的任务和商店是 3 × task_rate + shop = 4 次。"""
         cfg = self.db.rules["picks"]
         per_game = 3 * cfg["task_rate"] + cfg["shop"]
         # 2 星、这次是升星：已有缓冲盾牌、循环往复和额外那次里选的标靶，升过 1 次星（这次升到 2 星不算）→ 已经有过 2 次；
@@ -1894,13 +1909,13 @@ class EndlessPendingPicksTest(Base):
         self.assertEqual(State(hero="阿尔").endless_given, 0)
 
     def test_given_round_known(self):
-        """轮次已知时照旧按第 13 轮收窄：扣掉额外那次只在份额比收窄的值小时起作用。2 星第 3 轮（收窄到 4 × 10/12）。"""
+        """轮次已知时照旧按 end_round 收窄：扣掉额外那次只在份额比收窄的值小时起作用。2 星第 3 轮（收窄到 4 × 8/10）。"""
         kw = dict(hero="阿尔", map="魔法学院", star=2, round=3, owned=("缓冲盾牌", "循环往复", "标靶"))
         plain, given = self.scorer(**kw).picks, self.scorer(**kw, endless_given=1).picks
         self.assertAlmostEqual(plain.extras, 2.0)
         self.assertAlmostEqual(given.extras, 3.0)
         self.assertAlmostEqual(given.total - plain.total, 1.0)
-        kw["round"] = 9  # 收窄到 4 × 4/12：两边一样
+        kw["round"] = 9  # 收窄到 4 × 2/10：两边一样
         self.assertAlmostEqual(self.scorer(**kw).picks.total, self.scorer(**kw, endless_given=1).picks.total)
 
 
@@ -2177,7 +2192,7 @@ class IncomeTest(Base):
         self.assertLess(mid.score, 0)
         self.assertLess(late.score, mid.score)
         self.assertIn("星光收入按剩余兑现次数折算", late.reason)
-        self.assertIn("到进度上限（16）前还有 1 次轮次奖励", late.reason)
+        self.assertIn("照一局通常的长度估，之后约还有 0.1 次轮次奖励", late.reason)
 
     def test_three_stars_non_economy(self):
         # 满 3 星：非经济型角色（邦妮）的星币收入再降分；经济型角色（芬妮）不降。
@@ -3393,9 +3408,9 @@ class TeammateContentTest(Base):
                 elif rule.who == "bot":
                     self.assertEqual(rule.short, "电脑队友不配合站位")
                 else:
-                    # 大碗炖肉对半血打法的队友扣分（攻略视频）、照的三名队友都较少挑战怪物时的额外电池；整句同样从队友写起，
-                    # 短句写缺点
-                    self.assertIn(rule.short, ("与队友的半血打法冲突", "队友都较少挑战怪物"))
+                    # 大碗炖肉对半血打法的队友扣分（攻略视频）、照的三名队友都较少挑战怪物时的额外电池、糖糖的队友超天酱
+                    # 让爱超过 4 层时的摩托头盔；整句同样从队友写起，短句写缺点
+                    self.assertIn(rule.short, ("与队友的半血打法冲突", "队友都较少挑战怪物", "爱超过 4 层时吃掉头盔的防御"))
                     self.assertTrue(rule.reason.startswith("队友「{mates}」"), rule.reason)
                 self.assertNotIn("物理输出", rule.reason)  # 整句不写特性名
                 self.assertNotIn("标记受益", rule.reason)
@@ -3524,15 +3539,15 @@ class TeammateContentTest(Base):
 
     # 「吃攻击力」的角色：资料里带「物理输出」特性的 20 名
     ATTACKERS = {"Z3000", "南希露", "墨影", "姬梦枫", "娜蒂斯", "帕帕拉", "摩西", "星魅琉华", "橘雪莉", "派德曼", "照", "玲玲",
-                 "真梦梓", "糖糖", "美咲", "茉莉", "邦妮", "阿兰娜", "多萝西", "苍鲤"}
+                 "真梦梓", "糖糖", "美咲", "茉莉", "邦妮", "阿兰娜", "多萝西", "苍鲤", "二阶堂希罗"}
 
     def test_baize_only_for_attackers(self):
         # 姬梦朝的技能是给友军加攻击力，不吃攻击力的角色不标「配合队友：姬梦朝」。
-        # 36 名角色、队友为真人或电脑姬梦朝：和白泽赐福有关的加分（整句提到白泽赐福）只给物理输出角色；不吃攻击力的角色
+        # 38 名角色、队友为真人或电脑姬梦朝：和白泽赐福有关的加分（整句提到白泽赐福）只给物理输出角色；不吃攻击力的角色
         # 在任何筹码上都没有「配合队友：姬梦朝」，只有银行卡-用不完（所有角色的轮次奖励星币 +3，与攻击力无关，只计真人）除外
         attackers = {h for h, hs in self.db.hero_synergy.items() if "物理输出" in hs.traits}
         self.assertEqual(attackers, self.ATTACKERS)
-        self.assertEqual(len(self.db.heroes), 36)
+        self.assertEqual(len(self.db.heroes), 38)
         heal = {"医疗箱-完备治疗", "医疗箱-紧急治疗", "大碗炖肉", "维生素药丸", "可口糖果", "缓冲盾牌", "友情徽章"}
         for bot in (False, True):
             mates = (Teammate("姬梦朝", bot),)
@@ -3751,16 +3766,15 @@ class TeammateNeedTest(Base):
         self.assertEqual(self.ranking(adv)[1], "普通瞄具")
 
     def test_lifted_on_current_data(self):
-        # 现在的资料库（内置分不计入总分）照样会提：小町 2 星第 9 轮，真人队友凛刚需标记，标记喷罐本身排第三、够推荐线，
-        # 提到第二，第一位仍是大背包
-        mates = (Teammate("凛"), Teammate("糖糖", bot=True))
-        st = State(hero="小町", star=2, round=9, map="魔法学院", owned=("美工刀-初级", "速度轮滑-中级"), rerolls=4,
-                   teammates=mates)
-        offer = ["大背包", "探天卫星", "标记喷罐"]
+        # 现在的资料库（内置分不计入总分）照样会提：凛 0 星第 1 轮，真人队友邦妮刚需标记，候选里的手持风扇-小本身排第三、
+        # 够推荐线，提到第二，第一位（标记喷罐）仍按自身收益
+        mates = (Teammate("邦妮"),)
+        st = State(hero="凛", star=0, round=1, map="魔法学院", teammates=mates, rerolls=default_rerolls(self.db, 0))
+        offer = ["手持风扇-小", "标记喷罐", "标靶"]
         adv = advise(self.db, st, offer)
-        self.assertEqual([name for name, _ in self.need_parts(adv)], ["标记喷罐"])
-        self.assertEqual(self.ranking(adv)[:2], ["大背包", "标记喷罐"])
-        spray = self.by_name(adv)["标记喷罐"]
+        self.assertEqual([name for name, _ in self.need_parts(adv)], ["手持风扇-小"])
+        self.assertEqual(self.ranking(adv)[:2], ["标记喷罐", "手持风扇-小"])
+        spray = self.by_name(adv)["手持风扇-小"]
         own = spray.total - sum(p.score for p in spray.parts if p.label == "队友" and p.score > 0)
         self.assertGreaterEqual(own, self.db.rules["advice"]["recommend_total"])
 
@@ -3937,15 +3951,16 @@ class CoreVsRefreshTest(PlayerBase):
         self.assertFalse(any("优先于" in r for e in adv.evals for r in e.reasons(limit=5)))
 
     def test_parunan_case_from_review(self):
-        # 帕露南这组（3 星第 10 轮）：ATM机 列为推荐、不是必选，没有补分；收入折算照常计入推荐档的加分（只有必选档的
-        # 加分不计入，见 FennyLiveReviewTest.test_core_income_excludes_player_bonus）。星光只剩 2 次兑现，
-        # ATM机 排在列为可选的大碗炖肉后面。这一局剩 8 次刷新（含循环往复的 3 次），比之后的三选一多出好几次，多出来的
-        # 按可以连着刷估值，首推是刷新；候选之间大碗炖肉排最前
+        # 帕露南这组（3 星第 10 轮）：ATM机 列为推荐、不是必选，没有补分，也没有被补到刷新之上；收入折算照常计入推荐档的
+        # 加分（只有必选档的加分不计入，见 FennyLiveReviewTest.test_core_income_excludes_player_bonus）。星光收入按之后
+        # 预计还能兑现的次数折算，ATM机 排在列为可选的大碗炖肉后面。这一局剩 8 次刷新（含循环往复的 3 次），比之后的三选一
+        # 多出 6 次，多出来的按可以连着刷估值：刷新（69.5）略低于大碗炖肉（69.9），首推是大碗炖肉；候选之间大碗炖肉排最前
         adv = self.run_case("帕露南", ["星币锤", "大碗炖肉", "ATM机"], star=3, round=10,
                             owned=("小猪存钱罐", "手电筒-强光", "循环往复", "会员推荐信"))
-        self.assertEqual((adv.best, adv.evals[adv.top].chip.name), (REROLL, "大碗炖肉"))
+        self.assertEqual((adv.best, adv.evals[adv.top].chip.name), ("大碗炖肉", "大碗炖肉"))
         self.assertGreater(adv.reroll.spare, 1)
         atm = self.by_name(adv)["ATM机"]
+        self.assertLess(atm.total, adv.reroll.value)  # 推荐档没有补到刷新之上
         self.assertEqual([p.score for p in atm.parts if p.label == "玩家思路"], [self.db.rules["synergy"]["first"]])
         income = next(p for p in atm.parts if p.label == "收入折算")
         self.assertLess(income.score, -self.db.rules["synergy"]["first"] / 2)  # 推荐档的加分一并折算
@@ -4397,8 +4412,9 @@ class AlLiveReviewTest(Base):
         self.assertEqual([(p.score, p.short) for p in rule], [(-30, "手牌常不足，缩短冷却收益低")])
         self.assertLessEqual(len(rule[0].short), SHORT_LIMIT)
         self.assertIsNone(BANNED_WORDING.search(rule[0].reason))
-        # 内置分不计入总分以后两者持平（都只有角色特性那一项正分）
-        self.assertAlmostEqual(battery.total, ev["速度轮滑-中级"].total)
+        # 内置分不计入总分以后两者几乎持平（都只有「技能依赖」那一项正分和阿尔自己的扣分），额外电池略高（前瞻差约 0.001）
+        self.assertGreaterEqual(battery.total, ev["速度轮滑-中级"].total)
+        self.assertAlmostEqual(battery.total, ev["速度轮滑-中级"].total, delta=0.01)
         self.assertLess(battery.total, adv.reroll.value)
         self.assertNotEqual(adv.best, "额外电池")
         # 只对阿尔：凛的额外电池没有这一项
@@ -4424,8 +4440,8 @@ class AlLiveReviewTest(Base):
         self.assertGreater(badge.total, ev["手电筒-强光"].total)
 
     def test_al_vitamin(self):
-        # 阿尔给予手牌、自身额外获得的卡牌不多：维生素药丸 -20（「抽牌多」+35，实得 +15）。131934-8 原来排第二，
-        # 现在排在刷新后面
+        # 阿尔给予手牌、自身额外获得的卡牌不多：维生素药丸 -20（「抽牌多」+35，实得 +15）。131934-8 维生素药丸排在刷新后面；
+        # 一局多在第 10 轮前后结束，这时获得的银行卡之后多半兑现不了，收入折算扣得更多（−32.5），首推是刷新
         adv = self.advise_at("131934-8")
         ev = self.by_name(adv)
         vitamin = ev["维生素药丸"]
@@ -4434,7 +4450,7 @@ class AlLiveReviewTest(Base):
         self.assertLessEqual(len(rule[0].short), SHORT_LIMIT)
         self.assertIsNone(BANNED_WORDING.search(rule[0].reason))
         self.assertLess(vitamin.total, adv.reroll.value)
-        self.assertEqual(adv.best, "银行卡-余额多")
+        self.assertEqual(adv.best, "刷新")
         # 同样带「抽牌多」的吉尔照旧 +35、没有专属规则；梅加斯另有自己的一条（治愈每回合减半，每回合约恢复 2 点），
         # 扣得比阿尔少
         for hero, own in (("吉尔", []), ("梅加斯", [-2])):
@@ -4469,8 +4485,10 @@ class AlLiveReviewTest(Base):
         # 这一局是噩梦难度。按噩梦及以上重算 11 次三选一，和对局当时的首推相比变五次：130113-3 改为摩托头盔-高级
         # （噩梦金头盔、阿尔额外电池调低）；130412-4 改为刷新，实际选的友情徽章第二（手电筒-强光扣分、转账筹码叠加、辅助
         # 角色的友情徽章 +20；刷新后最左格按职业权重出，阿尔职业分值高的辅助池里有银行卡、紫色飞星等，刷新的估值高）；
-        # 131952-9 改为探天卫星（实际选了刷新）；最后一次 132328-11 改为刷新，实际选的缓冲盾牌第二（缓冲盾牌价值里算作
-        # 星币收入的那部分按 0.5 折算，3 星第 12 轮只剩 5 轮兑现，扣到 34.6，低于刷新的期望）；其余 6 次不变。
+        # 131934-8 改为刷新（一局多在第 10 轮前后结束，这时获得的银行卡之后多半兑现不了，收入折算扣得更多）；
+        # 131952-9 照旧首推刷新（汉娜人偶改为紫色以后，异变图书馆的金色池少了这张，刷新的估值高过探天卫星）；
+        # 最后一次 132328-11 改为刷新，实际选的缓冲盾牌第二（缓冲盾牌价值里算作
+        # 星币收入的那部分按 0.5 折算，3 星第 12 轮之后预计还能兑现的轮次很少，扣到 34.6，低于刷新的期望）；其余 6 次不变。
         # 130849-5 剩 4 次刷新、之后约 3 次三选一：每次留 1 次、再多留 1 次以防估少，4 次都留着，没有多出来的，照旧首推
         # 银行卡-余额少（实际选了刷新：这一局之后还有 4 次三选一，估的 3 次少了 1 次）
         changed = {}
@@ -4484,7 +4502,7 @@ class AlLiveReviewTest(Base):
             if night.best != self.LIVE_BEST[key]:
                 changed[key] = night.best
         self.assertEqual(changed, {"130113-3": "摩托头盔-高级", "130412-4": "友情徽章",
-                                   "131242-7": REROLL, "131952-9": "探天卫星", "132328-11": REROLL})
+                                   "131242-7": REROLL, "131934-8": REROLL, "132328-11": REROLL})
         self.assertEqual(self.PICKS["130849-5"], REROLL)
         later = self.advise_at("130849-5", difficulty_level=LEVEL_NIGHTMARE)
         self.assertEqual((later.reroll.kept, later.reroll.spare, later.reroll.need), (4, 0, 3))
@@ -4580,21 +4598,29 @@ class FennyLiveReviewTest(PlayerBase):
     # 物理输出的角色：孔雀扇（糖糖不扣温焰的伤害，摩西、苍鲤最高一条是「反击」）、没有充能来源时的电磁炮（星魅琉华不扣；
     # 测试用的默认推荐档位列了电磁炮的照、橘雪莉按档位算）
     ATTACKERS = {"Z3000", "南希露", "墨影", "多萝西", "姬梦枫", "娜蒂斯", "帕帕拉", "星魅琉华", "橘雪莉", "派德曼", "照", "玲玲",
-                 "真梦梓", "美咲", "茉莉", "邦妮", "阿兰娜", "摩西", "糖糖", "苍鲤"}
+                 "真梦梓", "美咲", "茉莉", "邦妮", "阿兰娜", "摩西", "糖糖", "苍鲤", "二阶堂希罗"}
     NET_MERGES = {  # 玩家思路照常生效时，全部角色、全部筹码里会合成一条的组合：（筹码, 净效果的短句）→ 角色
         ("星币锤", "获得星光（攻击加成难触发）"): {"芬妮", "蓝海晴", "超天酱", "远野汉娜", "帕露南", "米米", "恋", "吉尔"},
         ("手电筒-强光", "较少挑战怪物，两项效果难触发"): {"阿尔"},
         ("美工刀-初级", "满血时加攻（与半血有冲突）"): {"帕帕拉"},
         ("美工刀-锋利", "满血时加攻（与半血有冲突）"): {"帕帕拉"},
-        ("美工刀-初级", "满血时加攻（反击时难生效）"): {"苍鲤"},
-        ("美工刀-锋利", "满血时加攻（反击时难生效）"): {"苍鲤"},
         ("优雅之羽", "防御力高，少选闪避"): {"苍鲤"},
         ("完美的树枝", "每回合攻击力加成（常被挑战，难累积）"): {"苍鲤", "糖糖", "摩西"},
         ("“8面”骰子", "累计移动获得星光（占掉流派名额）"): {"茉莉"},
         ("额外电池", "技能冷却缩短（手牌常不足）"): {"阿尔"},
-        ("额外电池", "技能冷却缩短（多用 1～2 次）"): {"凛"},
+        ("额外电池", "技能冷却缩短（多用 1～2 次）"): {"娜蒂斯"},
+        ("额外电池", "技能冷却缩短（多吸收的影子有限）"): {"墨影"},
+        ("额外电池", "冷却缩短（多出的冲锋少加成）"): {"玲玲"},
+        ("额外电池", "冷却缩短（每次使用移除 4 层爱）"): {"糖糖"},
+        ("糖果会员证", "可缩短冷却（多吸收的影子有限）"): {"墨影"},
+        ("糖果会员证", "糖果机降价（冷却缩短收益低）"): {"阿尔"},
+        ("梦想号模型", "移动加成（冷却缩短收益低）"): {"阿尔"},
+        ("维生素药丸", "获得卡牌时获得治愈（技能回合先减半）"): {"娜蒂斯"},
+        ("美工刀-初级", "满血时加攻（暂无治愈筹码）"): {"璐璐"},
+        ("美工刀-锋利", "满血时加攻（暂无治愈筹码）"): {"璐璐"},
         ("额外电池", "技能冷却缩短（只靠它时收益小）"): {"派德曼"},
         ("额外电池", "技能冷却缩短（多获得的名刀有限）"): {"美咲"},
+        ("额外电池", "冷却缩短（单张只多用一两次）"): {"帕帕拉"},
         ("维生素药丸", "获得卡牌时获得治愈（自身获得卡牌少）"): {"阿尔"},
         ("维生素药丸", "获得卡牌时获得治愈（每回合 2 点）"): {"梅加斯"},
         ("缓冲盾牌", "受击时获得治愈和星币（被攻击较少）"): {"梅加斯", "南希露"},
@@ -4612,16 +4638,21 @@ class FennyLiveReviewTest(PlayerBase):
         ("可口糖果", "出牌后获得治愈（出牌数加成用不上）"): {"姬梦朝"},
         ("电流核心", "使用技能后出牌数加成（平时用不完）"): {"姬梦朝"},
         ("电击手套", "技能后范围伤害（攻击力加成用不上）"): {"吉尔"},
+        ("手持风扇-大", "技能后获得卡牌（占流派名额）"): {"米米"},
+        ("速度轮滑-中级", "移动加成（技能已可拉来怪物）"): {"Z3000"},
+        ("速度轮滑-高级", "移动加成（技能已可拉来怪物）"): {"Z3000"},
         ("大铁锚", "受伤时攻击力加成（较少挑战怪物）"): {"超天酱"},
         ("孔雀扇", "被挑战时可获得反击（难以获得温焰）"): {"超天酱"},
-        ("孔雀扇", "击中后获得温焰（会伤及自己）"): ATTACKERS - {"糖糖", "摩西", "苍鲤"},
+        ("孔雀扇", "击中后获得温焰（会伤及自己）"): ATTACKERS - {"糖糖", "摩西", "苍鲤", "帕帕拉"},
+        ("孔雀扇", "被挑战时可获得反击（温焰难叠满）"): {"潘大猛"},
         ("孔雀扇", "被挑战时可获得反击（温焰伤及自己）"): {"摩西", "苍鲤"},
+        ("夹心饼干-美味", "攻击力随上限增长（反击次数少）"): {"潘大猛"},
         ("电磁炮", "攻击力加成（缺充能，范围伤害难触发）"): ATTACKERS - {"星魅琉华", "照", "橘雪莉", "摩西"},
     }
 
     def test_net_merges_listed(self):
-        # 36 个角色 × 全部筹码：合成一条的组合正好是这些，每组一加一减、合在同一个 net 上
-        self.assertEqual(len(self.db.heroes), 36)
+        # 38 个角色 × 全部筹码：合成一条的组合正好是这些，每组一加一减、合在同一个 net 上
+        self.assertEqual(len(self.db.heroes), 38)
         found: dict = {}
         for hero in self.db.heroes:
             sc = Scorer(self.db, State(hero=hero))
@@ -4673,7 +4704,7 @@ class FennyLiveReviewTest(PlayerBase):
         adv = self.at("140015-12")
         hammer = self.by_name(adv)["星币锤"]
         income = next(p for p in hammer.parts if p.label == "收入折算")
-        self.assertEqual(income.short, "星光剩余 2 次兑现")
+        self.assertEqual(income.short, "星光约剩 0 次兑现")
         self.assertTrue(income.reason.endswith("；已持有「金色飞星」，星光层数还会增加对首领的伤害，折算幅度减半"),
                         income.reason)
         without = self.at("140015-12", owned=self.GOT[:6])
@@ -4702,7 +4733,7 @@ class FennyLiveReviewTest(PlayerBase):
         base = sum(p.score for p in parts if p.score > 0 and p.label not in ("成长分", "玩家思路"))
         cfg = self.db.rules["income"]
         cap = sc.cap
-        f = reward_rounds_left(7, cap, cfg["reward_every"]) / reward_rounds_left(1, cap, cfg["reward_every"])
+        f = rewards_ahead(sc.db, 7, cap, cfg["reward_every"]) / rewards_ahead(sc.db, 1, cap, cfg["reward_every"])
         self.assertAlmostEqual(-income.score, base * cfg["starlight"]["紫色飞星"] * (1 - f))
         # 推荐档照旧计入：远野汉娜的 ATM机（推荐 +80），第 6 轮
         sc = Scorer(self.db, State(hero="远野汉娜", star=1, round=6))
@@ -4710,7 +4741,7 @@ class FennyLiveReviewTest(PlayerBase):
         self.assertIn(self.db.rules["synergy"]["first"], [p.score for p in parts if p.label == "玩家思路"])
         income = next(p for p in parts if p.label == "收入折算")
         base = sum(p.score for p in parts if p.score > 0 and p.label != "成长分")
-        f = reward_rounds_left(6, sc.cap, cfg["reward_every"]) / reward_rounds_left(1, sc.cap, cfg["reward_every"])
+        f = rewards_ahead(sc.db, 6, sc.cap, cfg["reward_every"]) / rewards_ahead(sc.db, 1, sc.cap, cfg["reward_every"])
         self.assertAlmostEqual(-income.score, base * cfg["starlight"]["ATM机"] * (1 - f))
 
     def test_core_tip_is_player_note(self):

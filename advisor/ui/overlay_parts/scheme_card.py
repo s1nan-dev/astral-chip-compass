@@ -276,11 +276,21 @@ class SchemeCard:
         """地图 map_name 发放、owned 里还没有的筹码（龙宫游乐园的阵营筹码和特殊任务筹码，数据里 granted 为真的）。
 
         阵营筹码（帮助某一方时全员获得）记录了一个之后，只留帮助同一方后才能得到的特殊任务筹码。
+        会转变的筹码（效果里写着「转变方向」、括号里列出转变后的筹码，如异变图书馆的未解的形态）：没记录时只给它本身；
+        记录了它以后给它能转变成的那几个；记录了其中一个以后不再给。
         """
         if not map_name:
             return []
         owned = set(owned)
         granted = [c for c in db.chips.values() if c.granted and map_name in c.maps]
+        sources = [c for c in granted if "转变方向" in c.effect]
+        if sources:
+            targets = [c for c in granted if c not in sources and any(c.name in s.effect for s in sources)]
+            if any(c.name in owned for c in targets):
+                return []
+            if any(c.name in owned for c in sources):
+                return [c.name for c in targets]
+            return [c.name for c in sources]
         specials = [c for c in granted if "特殊任务" in c.effect]
         factions = [c for c in granted if c not in specials]
         got = [c for c in factions if c.name in owned]

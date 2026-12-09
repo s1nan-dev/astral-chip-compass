@@ -19,6 +19,13 @@ sha1 加 crop），wiki 上有这张（和游戏里不一样）的照 wiki 上�
   照识别的比对方法算的）。不在名单里的健全版照常列进来，以后出的新健全版默认下载。名单里只认健全版的文件名（SFW_PHOTO，
   同 tools/check_data.py）：写进了别的（例如普通版）时报出来、不写清单，普通版都要下载，不能被名单挑掉。
 
+除 mirror、bundled 以外的每一项另带 backup：WIKI 被站点防护拦下、改从备用地址下载时用的那份最终图片。它是开发目录里
+assets/<dir>/<file>（程序下完、写进识别图片文件夹的那个文件）的大小和 SHA-1，地址的写法和 mirror 项一样（地址里带内容的
+SHA-1）。普通的项最终就是 WIKI 上那张，backup 的大小、SHA-1 和这一项的一样；从卡面现裁的项（带 crop，下载的是卡面），
+backup 是裁好的角色照，大小、SHA-1 和这一项（卡面的）不一样，程序从备用地址下载这种图时不用再裁。开发目录里没有这张最终
+文件时这一项不带 backup（打印出来），不报错。mirror 项、bundled 项不带：前者本来就从备用地址下，后者随发行版附带。
+--backup-only 不连 wiki，只读现有的清单按开发目录里的文件重填各项的 backup。
+
 BWIKI 上只有卡面原画、没有角色照的皮肤，和 BWIKI 的角色照跟游戏里不一样的皮肤：data/card_crops.json 里
 列的角色照不照本地文件列，改问卡面（UT_Hero_Card_*）的地址、大小和 SHA-1，清单项的 title、url、size、sha1 是卡面的，另带
 crop 字段（裁法的 6 个数，照抄 card_crops.json），首次运行时下载卡面、在本机裁出角色照（advisor/assets.py）。这些角色照
@@ -28,13 +35,16 @@ tools/fetch_assets.py --crop 记下的那笔，和首次运行时判断在不在
 只写进它的 fallback。card_crops.json、sfw_skip.json、heroes.json 读不出来、写得不对时不写清单（先运行
 tools/check_data.py 看哪里不对）。
 
-用法：.venv\\Scripts\\python tools\\make_assets_manifest.py [--force] [--remote 文件 --serial 序号]
+用法：.venv\\Scripts\\python tools\\make_assets_manifest.py [--force] [--remote 文件 --serial 序号] [--backup-only]
   有图片在 wiki 上找不到、或本地文件和 wiki 上的不一致时，打印出来并以退出码 1 结束，不写清单（免得发行版下载的
   图片和开发时测过的不一样、或少了图片）。核对无误时才写 data\\assets_manifest.json。
   --force  确实要照写时用（例如 wiki 上删了一张图）：打印的内容和平时一样，照写清单
+  --backup-only  不连 wiki：读现有的 data\\assets_manifest.json，只按开发目录里的文件重填各项的 backup，其余一个字不动
+            （wiki 被站点防护拦着、只改了开发目录里的图片时用）。开发目录里没有最终文件的那几项去掉 backup、打印出来
   --remote 文件  另出识别图片的最新清单（备用地址上的 assets-latest.json，程序检查更新时取），不写 data\\assets_manifest.json；
-            项的来源同上面那份，去掉 stars 类和随发行版附带的（程序不认这两样），另写 data/heroes.json 的全部角色
-            （编号、简体名、从这一版程序起认识）。写完照程序认清单的规矩（advisor.assets.parse_remote）核一遍，核不过就删掉。
+            项的来源同上面那份，去掉 stars 类和随发行版附带的（程序不认这两样），项里照样带 backup；另写 data/heroes.json
+            的全部角色（编号、简体名、从这一版程序起认识）。写完照程序认清单的规矩（advisor.assets.parse_remote）核一遍，
+            核不过就删掉。
   --serial 序号  最新清单的序号，由人给：只增不减（程序收到比存着的小的会整份不用），不给时不写
   接口请求之间至少隔 assets.API_INTERVAL 秒（同发行版下载时的规矩）。被站点防护拦下（assets.Blocked：HTTP 567、拿到的
   是拦截页面等）或被限流（429、503）时马上停下、不再发请求，打印原因和几点几分以后再运行（assets.refusal_note），以退出码
@@ -69,16 +79,16 @@ BUNDLED = (("stars", "star_bar.png"),)  # 取自对局截图的星数横条模�
 # 其中列在 sfw_skip.json 里的健全版不下载、不放备用地址，开发目录里照样放游戏内的图：算名单（tools/check_sfw_cover.py）拿游戏里
 # 显示的那张比，取图工具现裁时也不换掉它
 MIRRORED = (*(("profiles", f"UT_Hero_ProfilePhoto_{skin}.png")
-              for skin in ("104_03", "113_04", "114_04", "117_04", "119_03", "123_03", "124_03", "130", "130_Max")),
+              for skin in ("113_04", "114_04", "117_04")),
             *(("heroes", f"UT_Hero_RolePhoto_{skin}.png")
-              for skin in ("104_03", "105_01", "106_02", "106_02_sfw", "107_03_sfw", "108", "108_02_sfw", "108_sfw",
+              for skin in ("105_01", "106_02", "106_02_sfw", "107_03_sfw", "108", "108_02_sfw", "108_sfw",
                            "112_02_sfw", "112_03", "113_04", "114_01_sfw", "114_sfw", "117_04", "117_04_sfw", "119_03",
-                           "121_01_sfw", "121_03", "121_03_sfw", "123_02", "123_03", "123_03_sfw", "123_sfw", "124_03",
-                           "128_Max_sfw", "130", "130_Max", "130_Max_sfw", "130_sfw")),
-            # 森秋幻境的三张专属筹码
-            *(("chips", f"UT_Relic_{icon}.png") for icon in ("50094", "50095", "50096")),
-            # 结算数据表上的 14 个称号图标：BWIKI 上的和游戏里的不一样（照游戏内核对），都照游戏内的图放备用地址
-            *(("achieve", f"UT_Achieve_{1000 + i}_Settlement.png") for i in range(14)))
+                           "121_01_sfw", "121_03", "121_03_sfw", "123_02", "123_sfw", "124_03",
+                           "128_Max_sfw", "130_Max_sfw", "130_sfw")))
+# wiki 上补齐、和游戏内的图逐像素相同以后改回从 wiki 下的：Q 版头像 104_03、119_03、123_03、124_03、130、130_Max，
+# 角色照 104_03、123_03、123_03_sfw、125_02、128_02、128_02_sfw、129_01、130、130_Max、307、308，
+# 森秋幻境的三张专属筹码，异变图书馆的五张专属筹码（50097～50101），
+# 结算数据表上的 14 个称号图标。
 IMAGE_SUFFIXES = (".png",)
 CARD_CROPS = "card_crops.json"  # data/ 下：从卡面现裁的角色照和裁法（同 tools/check_data.py 的 CARD_CROPS）
 # data/ 下：不用下载的健全版角色照（同 tools/check_data.py 的 SFW_SKIP，tools/check_sfw_cover.py 算、写）
@@ -217,6 +227,88 @@ def sha1_of(path: Path) -> str:
     return hashlib.sha1(path.read_bytes()).hexdigest()
 
 
+def backup_entry(kind: str, name: str) -> dict | None:
+    """这一项的 backup：开发目录里最终图片 assets/<dir>/<file> 的大小、SHA-1 和备用地址（地址里带内容的 SHA-1，同 mirror
+    项）。普通项就是 WIKI 上那张；带 crop 的项是裁好的角色照（下载的是卡面，这张不一样）。开发目录里没有这张、或者是个空
+    文件时为 None（不加 backup）。"""
+    path = paths.assets_dir(kind) / name
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    if size <= 0:
+        return None
+    digest = sha1_of(path)
+    return {"url": f"{MIRROR_BASE}assets/{kind}/{digest}/{name}", "size": size, "sha1": digest}
+
+
+def backup_for(items: list[dict]) -> list[str]:
+    """照开发目录里的文件给每一项重填 backup（mirror 项、bundled 项不加）；开发目录里没有最终文件的项去掉 backup。
+    返回没有最终文件、因而没有 backup 的项（「目录/文件名」）。"""
+    missing = []
+    for item in items:
+        if item.get("mirror") or item.get("bundled"):
+            item.pop("backup", None)
+            continue
+        backup = backup_entry(item["dir"], item["file"])
+        if backup is None:
+            missing.append(f"{item['dir']}/{item['file']}")
+            item.pop("backup", None)
+        else:
+            item["backup"] = backup
+    return missing
+
+
+MANIFEST_NOTE = (
+    "识别用图片：程序首次运行时下载到 assets/<dir>/<file>，一般取自 source（mirror 项除外，见下）。"
+    "带 crop 字段的项下载的是对应的卡面原画（title、url、size、sha1 是卡面的），在本机按 crop 的裁法（照游戏内"
+    "核对）裁出角色照，卡面不留。"
+    "bundled 项随发行版附带，不下载。"
+    "mirror 项是 WIKI 上没有、或和游戏里不一样的图片，从备用地址下载（url 里带内容的 SHA-1）；"
+    "不用官方备用地址的复刻版本改照 fallback 下（字段同普通的项），没有 fallback 的不下。"
+    "其余每项带 backup：WIKI 下不了（被站点防护拦下）时改从备用地址下载的那份最终图片，url、size、sha1 是开发"
+    "目录里的 assets/<dir>/<file>（普通的项就是 WIKI 上那张，大小、校验值和这一项的一样；带 crop 的项是裁好的角色照，"
+    "不用再裁）。"
+)
+
+
+def rewrite_backup_only() -> int:
+    """--backup-only：不连 wiki，读现有的 data/assets_manifest.json，只按开发目录里的文件重填各项的 backup，其余一个字
+    不动（换行符、缩进、键的先后都照原来的，backup 放在这一项最后）。清单里的说明补上 backup 那段（说明是这一版工具写的，
+    不补就说不清 backup 是什么）。读不出来时不写。"""
+    path = paths.data_dir() / MANIFEST
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        print(f"找不到识别图片的清单 {path}：先运行一次本工具生成清单。")
+        return 1
+    except OSError as e:
+        print(f"读不了识别图片的清单 {path}（{e.strerror or type(e).__name__}）。")
+        return 1
+    try:
+        manifest = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as e:
+        print(f"识别图片的清单 {path} 读不出来（{type(e).__name__}），没改它。")
+        return 1
+    items = manifest.get("items") if isinstance(manifest, dict) else None
+    if not isinstance(items, list):
+        print(f"识别图片的清单 {path} 里没有 items 列表，没改它。")
+        return 1
+    missing = backup_for([item for item in items if isinstance(item, dict)])
+    manifest["note"] = MANIFEST_NOTE
+    newline = b"\r\n" if b"\r\n" in raw else b"\n"  # 照原来的换行符写回
+    path.write_bytes(json_layout.rendered_bytes(manifest, newline))
+    counts = {kind: sum(1 for i in items if i.get("dir") == kind) for kind in KINDS}
+    backups = [i for i in items if isinstance(i, dict) and i.get("backup")]
+    print(f"清单 {len(items)} 项（" + "、".join(f"{k} {v}" for k, v in counts.items()) + f"），"
+          f"其中带 backup 的 {len(backups)} 项（不含 mirror 项、bundled 项）。")
+    if missing:
+        print(f"开发目录里没有最终图片、因而没有 backup 的 {len(missing)} 项：" + "、".join(missing[:20])
+              + ("…" if len(missing) > 20 else "") + "。这些项在 WIKI 下不了时没法改从备用地址下，补齐图片以后再运行一次。")
+    print(f"已写入 {path}")
+    return 0
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -226,7 +318,14 @@ def main() -> int:
                     help="另出识别图片的最新清单（备用地址上的 assets-latest.json），不写 data 下的清单")
     ap.add_argument("--serial", type=int, metavar="序号",
                     help="最新清单的序号（只增不减，由人给；只和 --remote 一起用）")
+    ap.add_argument("--backup-only", action="store_true",
+                    help="不连 wiki：只按开发目录里的文件重填现有清单各项的 backup，其余不动")
     args = ap.parse_args()
+    if args.backup_only and (args.remote or args.force or args.serial is not None):
+        print("--backup-only 不和 --remote、--serial、--force 一起用：它不连 wiki，只重填现有清单的 backup。")
+        return 1
+    if args.backup_only:
+        return rewrite_backup_only()
     if args.serial is not None and not args.remote:
         print("--serial 只和 --remote 一起用。")
         return 1
@@ -356,11 +455,17 @@ def main() -> int:
     total_bytes = sum(i["size"] for i in items if not i.get("bundled"))
     cards = [i for i in items if "crop" in i]
     on_mirror = [i for i in items if i.get("mirror")]
+    # 每一项另带 backup（模块说明）：照开发目录里最终图片算，没有这张的不带，打印出来、不报错
+    no_backup = backup_for(items)
     print(f"清单 {len(items)} 项：" + "、".join(f"{k} {v}" for k, v in counts.items())
           + f"（其中从卡面现裁 {len(cards)}，备用地址上 {len(on_mirror)}：复刻的改版不用备用地址，其中 "
           + f"{sum(1 for i in on_mirror if 'fallback' in i)} 张照旧从卡面现裁或下 wiki 上的，其余没有别的下法），"
           + f"随附 {sum(1 for i in items if i.get('bundled'))}；"
           + f"需下载约 {total_bytes / MB:.1f} MB（其中卡面约 {sum(i['size'] for i in cards) / MB:.1f} MB）")
+    print(f"带 backup（wiki 下不了时改从备用地址下）{sum(1 for i in items if i.get('backup'))} 项")
+    if no_backup:
+        print(f"开发目录里没有最终图片、因而没有 backup 的 {len(no_backup)} 项：" + "、".join(no_backup[:20])
+              + ("…" if len(no_backup) > 20 else "") + "。这些项在 wiki 下不了时没法改从备用地址下。")
     print(f"识别用不到、或有别的图顶替得了，不进清单：健全版 {len(dropped_sfw)} 张（data/{SFW_SKIP} 里列的）、"
           f"Q 版头像 {len(dropped_profiles)} 张（不是 data/{HEROES} 里的角色的）")
     if not_found:
@@ -382,12 +487,7 @@ def main() -> int:
         "generated": date.today().isoformat(),
         "source": WIKI_HOME,
         "api": API,
-        "note": "识别用图片：程序首次运行时下载到 assets/<dir>/<file>，一般取自 source（mirror 项除外，见下）。"
-                "带 crop 字段的项下载的是对应的卡面原画（title、url、size、sha1 是卡面的），在本机按 crop 的裁法（照游戏内"
-                "核对）裁出角色照，卡面不留。"
-                "bundled 项随发行版附带，不下载。"
-                "mirror 项是 WIKI 上没有、或和游戏里不一样的图片，从备用地址下载（url 里带内容的 SHA-1）；"
-                "不用官方备用地址的复刻版本改照 fallback 下（字段同普通的项），没有 fallback 的不下。",
+        "note": MANIFEST_NOTE,
         "counts": counts,
         "download_bytes": total_bytes,
         "items": sorted(items, key=lambda i: (i["dir"], i["file"])),

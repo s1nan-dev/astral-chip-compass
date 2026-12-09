@@ -1,7 +1,7 @@
 """把「今天」钉死、去掉同分排序的哈希种子依赖。
 
 - advisor/clock.py 的 today()：认得合法的 ACC_TODAY、忽略不合法的、没设时用系统日期；
-- 钉死的日期确实生效：限时地图异变图书馆的结束日期是 2026-10-14（data/maps.json），10-14 在役、10-15 不在役；
+- 钉死的日期确实生效：限时地图异变图书馆的结束日期是 2027-01-11（data/maps.json），01-11 在役、01-12 不在役；
   取「今天」的三处（data.MapInfo.active、vision.hud.retired_maps、schemes.scheme_from_default）都按它；
 - 同分的筹码按名字排先后（advisor/pool.py 的 _cdf_steps）：总分由遍历集合累加，遍历顺序随哈希种子变化，
   改键之前同分筹码的先后不定，累加顺序跟着变，总分的末位不同。两个哈希种子各起一个进程跑同一批局面，
@@ -21,7 +21,7 @@ from advisor.schemes import scheme_from_default
 from advisor.vision.hud import retired_maps
 
 ROOT = Path(__file__).resolve().parents[1]
-LIMITED = "异变图书馆"  # 限时地图，data/maps.json 里的结束日期是 2026-10-14
+LIMITED = "异变图书馆"  # 限时地图，data/maps.json 里的结束日期是 2027-01-11
 
 
 class ClockTest(unittest.TestCase):
@@ -50,22 +50,22 @@ class ClockTest(unittest.TestCase):
 
 
 class PinDateTest(unittest.TestCase):
-    """钉死的日期确实生效：异变图书馆是限时地图，结束日期 2026-10-14。"""
+    """钉死的日期确实生效：异变图书馆是限时地图，结束日期 2027-01-11。"""
 
     @classmethod
     def setUpClass(cls):
         cls.db = load_db()
 
     def test_map_active_follows_pinned_date(self):
-        with mock.patch.dict(os.environ, {clock.ENV: "2026-10-14"}):
+        with mock.patch.dict(os.environ, {clock.ENV: "2027-01-11"}):
             self.assertIn(LIMITED, self.db.active_maps())
-        with mock.patch.dict(os.environ, {clock.ENV: "2026-10-15"}):
+        with mock.patch.dict(os.environ, {clock.ENV: "2027-01-12"}):
             self.assertNotIn(LIMITED, self.db.active_maps())
 
     def test_retired_maps_follow_pinned_date(self):
-        with mock.patch.dict(os.environ, {clock.ENV: "2026-10-14"}):
+        with mock.patch.dict(os.environ, {clock.ENV: "2027-01-11"}):
             self.assertNotIn(LIMITED, retired_maps(self.db))
-        with mock.patch.dict(os.environ, {clock.ENV: "2026-10-15"}):
+        with mock.patch.dict(os.environ, {clock.ENV: "2027-01-12"}):
             self.assertIn(LIMITED, retired_maps(self.db))
 
     def test_copied_date_follows_pinned_date(self):

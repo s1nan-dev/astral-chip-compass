@@ -51,7 +51,7 @@ from .factory import (
     _text_rules,
 )
 from . import notice_blocks
-from .state import EV_REFRESHING
+from .state import EV_CONTEND, EV_REFRESHING
 from .wording import *  # noqa: F401,F403
 
 
@@ -424,12 +424,19 @@ def build_toolbar(ov, box) -> None:
 # 也在那里（notices.CardPrompts），同样不算。
 #   recog：请用户选地图（地图选择行，map:）时出现；
 #   owned：补录栏开着（add:）、地图发放的筹码（granted:）时出现；
-#   scheme：三选一出现但角色待识别、推荐暂停时整张出现，供选择角色；
+#   scheme：三选一或转变方向的竞争界面出现但角色待识别、推荐暂停时整张出现，供选择角色（hero:，见 _hero_pick_needed）；
 #   advice：三选一显示中，或要问「未选择首推的原因」（只问 QUESTION_LINE_MS 那么久，含刚记录时的一下；prompt），或 keys
 #   不空。keys 的三种键（live:、question:、fix）一行显示时只在前两项成立时才出现，所以结果只看前两项。
+def _hero_pick_needed(ov) -> bool:
+    """推荐因角色待识别暂停、要用户选角色：三选一（live_state.hero_needed），或竞争界面上没有推荐（带「角色 待识别」那一项）。
+    竞争界面不设 hero_needed：设了以后改角色时会拿上一次三选一的画面重算，竞争界面的重算由 Session 自己做。"""
+    s = ov.live_state
+    return s.hero_needed or (s.on and s.kind == EV_CONTEND and "hero" in s.bits)
+
+
 CARD_WHEN_COLLAPSED = {
     "recog": lambda ov, view, keys, prompt: bool(keys),
-    "scheme": lambda ov, view, keys, prompt: ov.live_state.hero_needed or bool(keys),
+    "scheme": lambda ov, view, keys, prompt: bool(keys),
     "advice": lambda ov, view, keys, prompt: ov.live_state.on or prompt or bool(keys),
     "owned": lambda ov, view, keys, prompt: bool(keys),
 }
@@ -494,8 +501,8 @@ def apply_mode(ov, view) -> None:
     ov._place_card(ov.recog_card, full or CARD_WHEN_COLLAPSED["recog"](ov, view, keys, prompt), keys,
                    ov._recog_summary())
 
-    # ---- 筹码方案：一行显示时平时不出现；三选一出现但角色待识别（推荐暂停）时出现，供选择角色
-    keys = {"hero"} if ov.live_state.hero_needed else set()
+    # ---- 筹码方案：一行显示时平时不出现；三选一或竞争界面出现但角色待识别（推荐暂停）时出现，供选择角色
+    keys = {"hero"} if _hero_pick_needed(ov) else set()
     ov._set_message(ov.scheme_msg, ov._area_message("scheme", waiting) if full else "")
     ov._place_card(ov.scheme_card, full or CARD_WHEN_COLLAPSED["scheme"](ov, view, keys, prompt), keys,
                    ov.scheme.summary(view.hero, view))

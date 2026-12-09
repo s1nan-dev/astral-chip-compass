@@ -211,6 +211,9 @@ class Rule:
     # 时生效，一条规则列了几张筹码时逐张判断。别的规则都不写，按 fits_hero 判断时恒为满足
     hero_groups: frozenset[str] = frozenset()
     own_school: bool = False
+    # 第几轮起才生效（含这一轮）：和 max_round 相反，轮次未知时视为不满足。两者成对写在同一筹码的两条规则上
+    # （前一条 max_round = N、后一条 min_round = N + 1）时，轮次已知的局面恰好命中一条，轮次未知时只命中 max_round 那条
+    min_round: int | None = None
 
     def fits_hero(self, group: str, schools, school: str | None) -> bool:
         """只看角色的两个条件（hero_groups、own_school）是否满足。group 是角色的分组（Hero.group），schools 是这个角色的
@@ -230,6 +233,8 @@ class Rule:
         if self.needs_owned and not (self.needs_owned & owned):
             return False
         if self.max_round is not None and rnd is not None and rnd > self.max_round:
+            return False
+        if self.min_round is not None and (rnd is None or rnd < self.min_round):
             return False
         if self.difficulty is not None and difficulty != self.difficulty:
             return False
@@ -653,6 +658,28 @@ def classify_difficulties(names) -> tuple[str | None, str | None]:
     return LEVEL_HARD_PLUS, None
 
 
+TRANSFORM_MARK = "转变方向"  # 发放的筹码效果里写着它：轮次结束时和友方竞争选择它变成哪一个（异变图书馆的未解的形态）
+
+
+def transform_sources(db: DB) -> list[str]:
+    """会转变的发放筹码（效果里写着 TRANSFORM_MARK 的 granted 筹码），按资料里的先后。"""
+    return [c.name for c in db.chips.values() if c.granted and TRANSFORM_MARK in c.effect]
+
+
+def transform_targets(db: DB, source: str | None = None) -> list[str]:
+    """转变方向：发放的筹码里名字写在会转变的筹码（source；不给时为全部）效果里的那几个，按效果里写的先后
+    （游戏的选择界面也是这个先后）。"""
+    texts = [db.chips[n].effect for n in ([source] if source else transform_sources(db)) if n in db.chips]
+    found = []
+    for c in db.chips.values():
+        if not c.granted or TRANSFORM_MARK in c.effect:
+            continue
+        at = [t.find(c.name) for t in texts if c.name in t]
+        if at:
+            found.append((min(at), c.name))
+    return [name for _, name in sorted(found)]
+
+
 def _and_join(names) -> str:
     """「困难与噩梦」「普通、困难与噩梦」。"""
     names = list(names)
@@ -755,6 +782,7 @@ def _rule(raw: dict, origin: str, source: str = "") -> Rule:
         difficulty=None if difficulty is None else RULE_DIFFICULTY.get(difficulty, str(difficulty)),
         needs_source=raw.get("needs_source"),
         without_source=raw.get("without_source"),
+        min_round=raw.get("min_round"),
     )
 
 
@@ -1008,8 +1036,12 @@ def _rule_problem(raw) -> str | None:
     for key in ("reason", "short"):
         if key in raw and not isinstance(raw[key], str):
             return f"{key} 应为文字"
-    if raw.get("max_round") is not None and not _is_int(raw["max_round"]):
-        return "max_round 应为整数"
+    for key in ("max_round", "min_round"):
+        if raw.get(key) is not None and not _is_int(raw[key]):
+            return f"{key} 应为整数"
+    if (raw.get("max_round") is not None and raw.get("min_round") is not None
+            and raw["min_round"] > raw["max_round"]):
+        return "min_round 大于 max_round，这条规则永远不会生效"
     for key in ("needs_source", "without_source"):
         if key in raw and not _is_name(raw[key]):
             return f"{key} 应为来源名（rules.toml [sources] 里的名字）"
@@ -1878,7 +1910,7 @@ _RULES_REQUIRED = {
                   "high_value": "num"},
     "reroll_cost": {"gain": "num"},
     "picks": {"end_round": "above_one", "task_rate": "num", "shop": "num", "default_tasks": "num", "default_cap": "posint",
-              "late_rate": "num", "late_from": "num"},
+              "late_rate": "num", "late_from": "num", "reach": "reach", "reach_tail": "unit"},
     "endless_cycle": {"chip": "chip", "delay": "delay", "weight": "num"},
     "income": {"reward_every": "posint", "after_max_star": "num", "economy_trait": "trait", "exempt_factor": "num",
                "starlight": "chip_numbers", "coins": "chip_numbers"},
@@ -1910,7 +1942,7 @@ _RULES_SECTIONS = {
 }
 _DELAY_SOURCES = ("levelup", "shop", "task")  # [endless_cycle] delay 按来源写时的键（State.source 的取值）
 # 取值是数（或数的列表、表）的几种：TOML 认得 inf、nan，写进去总分、推荐度会算不出来，同角色的 keep_schools_penalty 一样当成写错
-_NUMBER_KINDS = ("num", "pos", "above_one", "rows", "star_numbers", "chip_numbers")
+_NUMBER_KINDS = ("num", "pos", "above_one", "unit", "reach", "rows", "star_numbers", "chip_numbers")
 
 
 def _non_finite(value) -> bool:
@@ -1944,6 +1976,12 @@ def _rule_value_problem(kind: str, value, known: dict) -> str | None:
         return None if _is_number(value) and value > 0 else "应为大于 0 的数"
     if kind == "above_one":  # [picks] end_round：按「(end_round − 当前轮次) ÷ (end_round − 1)」收窄
         return None if _is_number(value) and value > 1 else "应为大于 1 的数"
+    if kind == "unit":  # [picks] reach_tail：表以外每多一轮再乘它，当除数的一部分，不能是 0
+        return None if _is_number(value) and 0 < value < 1 else "应为大于 0、小于 1 的数"
+    if kind == "reach":  # [picks] reach：打到第 1、2、… 轮的比例，当除数用，每项都要大于 0
+        ok = (isinstance(value, list) and value and all(_is_number(v) and 0 < v <= 1 for v in value)
+              and value[0] == 1 and all(a >= b for a, b in zip(value, value[1:])))
+        return None if ok else "应为从 1 开始、后一项不大于前一项、每项都大于 0 的比例（第 1 项是第 1 轮）"
     if kind == "count":
         return None if _is_int(value) and value >= 0 else "应为不小于 0 的整数"
     if kind == "posint":

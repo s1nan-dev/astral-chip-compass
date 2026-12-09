@@ -23,6 +23,7 @@ BWIKI 上只有整张卡面原画、没有角色照的皮肤，和 BWIKI 的角�
                                     用时和最慢的几张（见 download 的说明）
   isolated(failed)、deferred(failed) → 一轮下载的失败是不是「个别图片下不了」、其中隔天再自动下载的那几张
   cooldown()                     → 被站点防护拦下以后的冷却记录（Cooldown）；没被拦过、或已经下全时为 None
+  backup_ready(items)            → items 里用得上备用地址上的副本的（冷却期间悬浮窗只拿这几张自动下载，见下载规矩）
   refusal_note(error)            → 开发用的取图工具被 wiki 拒绝时打印的一句（几点几分以后再运行）；别的出错为 None
   use_cropper(crop, load=)       → 接上从卡面现裁角色照的函数（crop(卡面的字节, 裁法) → 角色照的字节；或 load() → 这个函数，
                                    第一次要裁图时才调用）
@@ -66,6 +67,21 @@ BWIKI 上只有整张卡面原画、没有角色照的皮肤，和 BWIKI 的角�
   记录里另记认出被拦的是哪一张（Cooldown.item）；接着下时（到点、点「重试」、启动时冷却已过）把它排到最后，冷却期间的
   试探请求也就不用它（还缺的不止一张时）：认出被拦只看这一张的回话，也可能是这一张自己的问题（例如图床对它一直回网页、
   整站其实没拦），每一轮都从它开始的话，排在它后面的图永远下不到。问接口的那一批被拦时不记（不是哪一张图的问题）。
+- 被拦、冷却期间改从备用地址下：清单项可以带 backup（Backup：备用地址上的一份副本，地址、大小、SHA-1 是最终写进识别图片
+  文件夹的那个文件的；从卡面现裁的那几项是裁好的角色照）。这一轮里认出被拦时，wiki 照上面的规矩全部停下、记冷却，对 wiki
+  不再发请求；这一轮还没下好的、用得上副本的（_backup_of）改从备用地址接着下完，不带的照旧暂停、冷却到点再下。还在冷却时
+  要下的，用得上副本的直接从备用地址下、不先试 wiki，不带的照上一条（只试一个请求等）；冷却过了照旧先从 wiki 下。用户
+  不用干等，对 wiki 也不再追加请求、不把封禁拖长。wiki 上已删除的（问过接口查不到，GONE）同样：用得上副本的改从备用地址
+  下，下好了清掉已删除的记录；没下成的照旧算已删除、隔几天再试。
+  从备用地址下照平时的速度（备用地址不是 wiki，不用被拦过以后的慢速），照样守 RATE、WORKERS、User-Agent、代理、.part
+  再改名、取消即停；回话不算进 wiki 的被拦、限流和冷却期间的试探（同清单里的 mirror 项）。404、403、内容对不上、拿到网页
+  只算这一张失败；网络出错按次数重试，连着 BACKUP_DOWN 张都没得到回话时认作备用地址整个连不上，这一轮其余的不再请求。
+  失败的原因以 BACKUP_FAILED 开头，不记隔天再试（wiki 上照常有这一张，冷却过了从 wiki 下）；因为 wiki 被拦、还在冷却才改走
+  备用地址的，没下成的再记成暂停（PAUSED 开头、后面带上这个原因，见 _backup_to_paused）：悬浮窗照旧写几点几分起接着下，到点
+  从 wiki 下，不当成下载失败、不提示检查网络。
+  wiki 上更新过的（覆盖清单记着和清单不一样的版本）不用副本：副本是清单那一版，下了它可能一直当成在，wiki 上的新版本
+  再也下不到；从卡面现裁的，下好副本记一笔现裁的记录（_keep_backup），下次不再重下。复刻的改版（update.USE_MIRROR 为假）
+  一概不用副本，读清单时就去掉。
 - 每个文件最多试 RETRIES 次（网络出错、5xx），等待期间取消（退出程序）立即返回；取消时下载的各层见到停止标志就收手：
   连接、发请求、重试之前都看，正文按块读、每块之间也看（见 download）；下载到 .part 临时文件，校验通过后才改名，
   半截文件不会被当成好的。
@@ -182,6 +198,12 @@ NO_CARD_SHA1 = "清单里没有这张卡面的校验值（sha1），核对不了
 # 下载线程建不了下载会话（winhttp.Session：读不了系统的证书、代理设置不对等）：这一件的每一张的原因以它开头，后接出错的
 # 类型和原文。不是哪一张图的问题（is_own_failure 不算），这一轮照全部或大部分没下下来算（isolated 为假，一张都不记）
 NO_SESSION = "建不了下载会话"
+# 从备用地址上的副本（清单项的 backup）下不成：原因以它开头，后接哪里不对（「HTTP 404」「校验值不符」、网络出错的原文）。
+# 不算这一张自己的问题（is_own_failure）、不记隔天再试：wiki 上照常有这一张，冷却过了从 wiki 下
+BACKUP_FAILED = "从备用地址下载失败"
+# 改从备用地址下时，连着这么多张试满次数都没得到回话（网络出错），认作备用地址整个连不上：这一轮其余的不再请求，照网络出错
+# 算失败（不然几百张图每张都要试满次数、等满退避，要好几分钟才交回）
+BACKUP_DOWN = 3
 # 下载的先后（missing 按它排，同一类里照清单的先后）：识别先用到的先下，被拦下、只下了一部分时先下好的先能用上。进入对局
 # 就要比左下角的立绘认角色（认不出时推荐暂停，要手动选角色）；读星数、找自己那一行、认队友每一帧都比 Q 版头像；筹码图标
 # 只在打开「查看筹码」面板认已有筹码时用（开局时多半还没有筹码），悬浮窗上缺图标时画成稀有度色圈。
@@ -190,6 +212,16 @@ NO_SESSION = "建不了下载会话"
 # 仍在 Q 版头像前面，是因为用这些皮肤的玩家一进对局同样要认角色。
 # 称号图标排在最后：只在一局结束、读结算数据表认各栏的称号时用（开着对局报告时才读），缺图标时称号的种类写空
 ORDER = ("heroes", "profiles", "chips", "achieve")
+
+
+@dataclass(frozen=True)
+class Backup:
+    """清单项在备用地址上的副本（清单里的 backup，见模块说明「被拦、冷却期间改从备用地址下」）：url、size、sha1 是最终写进
+    识别图片文件夹的那个文件的；从卡面现裁的那几项是裁好的角色照，不是卡面。"""
+
+    url: str
+    size: int
+    sha1: str
 
 
 @dataclass(frozen=True)
@@ -208,6 +240,8 @@ class AssetItem:
     crop: tuple | None = None
     # True：BWIKI 上缺失的图片，url 指向备用下载地址，下载出错不问 wiki 的接口，也不算进 wiki 的站点防护和限流
     mirror: bool = False
+    # 备用地址上的副本：被 wiki 拦下、冷却期间改从这里下（见 _backup_of）；None 表示没有。mirror、bundled 的项没有
+    backup: Backup | None = None
 
     @property
     def name(self) -> str:
@@ -242,7 +276,7 @@ def load_manifest() -> Manifest:
 def load_bundled() -> Manifest:
     """读 data/assets_manifest.json；没有清单时返回空清单（开发目录里图片本来就齐）。不是官方仓库的版本
     （update.USE_MIRROR 为假，每次读时看）换掉带 mirror 的项：复刻的改版不碰官方的备用地址，带 fallback 的照 fallback 下
-    （同一个本地文件，字段换成 fallback 里的），不带的去掉（见模块说明）。"""
+    （同一个本地文件，字段换成 fallback 里的），不带的去掉（见模块说明）；backup（备用地址上的副本）也一概去掉。"""
     try:
         raw = json.loads((paths.data_dir() / MANIFEST).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -260,8 +294,22 @@ def load_bundled() -> Manifest:
         fields = {k: v for k, v in item.items() if k in known}
         if "crop" in fields:
             fields["crop"] = _crop_field(fields["crop"])
+        fields["backup"] = _bundled_backup(fields) if use_mirror else None
         items.append(AssetItem(**fields))
     return Manifest(items, raw.get("generated", ""), raw.get("source", ""))
+
+
+def _bundled_backup(fields: dict) -> Backup | None:
+    """自带清单项的 backup → Backup。mirror、bundled 的项不认（本来就不从 wiki 下）；写法不对的（不是对象、地址不在备用地址的
+    图片下面、大小或校验值不像样）不认，这一项照旧只从 wiki 下：自带的清单随程序发布，副本写坏了也不该让这一张下不了。"""
+    value = fields.get("backup")
+    if fields.get("mirror") or fields.get("bundled") or not isinstance(value, dict):
+        return None
+    url, size, sha1 = value.get("url"), value.get("size"), value.get("sha1")
+    if not (_url_ok(url, _mirror_images()) and _int(size) and size > 0
+            and isinstance(sha1, str) and _SHA1_HEX.fullmatch(sha1)):
+        return None
+    return Backup(url, size, sha1)
 
 
 def _crop_field(value) -> tuple:
@@ -430,7 +478,7 @@ def _remote_item(entry) -> AssetItem:
     规矩：dir 只许 REMOTE_DIRS；file 照这一类的命名（_REMOTE_FILES）；bundled、api 不许有；mirror 是真假（可以不写），带
     mirror 的地址在备用地址（_mirror_images）下面，不带的在 BWIKI 的图床（WIKI_IMAGES）下面，两样对不上的不认（mirror 决定
     下载出错时问不问 wiki 的接口、算不算进 wiki 的限流）；fallback（复刻的改版用，可以没有）是对象，地址只许在 BWIKI 的
-    图床下面，其余同清单项。
+    图床下面，其余同清单项；backup（可以没有，_check_backup）只许不带 mirror 的项有，地址在备用地址（_mirror_images）下面。
     不认识的键不管（AssetItem 里没有的字段读进来也用不上，以后的清单加了说明性的键，这一版照常用）；改了意思的会换 format。"""
     if not isinstance(entry, dict):
         raise _RemoteBad("不是对象")
@@ -454,7 +502,30 @@ def _remote_item(entry) -> AssetItem:
             _check_common(fallback, kind, WIKI_IMAGES)
         except _RemoteBad as e:
             raise _RemoteBad(f"fallback 的 {e}") from None
-    return AssetItem(kind, name, mirror=mirror, **fields)
+    backup = None
+    if "backup" in entry:
+        if mirror:
+            raise _RemoteBad("备用地址上的项（mirror）不许带 backup")
+        backup = _check_backup(entry["backup"])
+    return AssetItem(kind, name, mirror=mirror, backup=backup, **fields)
+
+
+def _check_backup(value) -> Backup:
+    """最新清单项的 backup（备用地址上的副本）：对象，url 在备用地址的图片下面（_mirror_images，同 mirror 项），size、sha1
+    照 _check_common 的规矩；哪里不对抛 _RemoteBad（整份不用）。副本决定被拦时把什么写进识别图片的文件夹，同样核得严。"""
+    if not isinstance(value, dict):
+        raise _RemoteBad("backup 不是对象")
+    prefix = _mirror_images()
+    url = value.get("url")
+    if not _url_ok(url, prefix):
+        raise _RemoteBad(f"backup 的地址不在 {prefix} 下面，或写法不对：{_shown(url)}")
+    size = value.get("size")
+    if not (_int(size) and 1 <= size <= REMOTE_MAX_SIZE):
+        raise _RemoteBad(f"backup 的 size 不在 1～{REMOTE_MAX_SIZE} 字节：{_shown(size)}")
+    sha1 = value.get("sha1")
+    if not (isinstance(sha1, str) and _SHA1_HEX.fullmatch(sha1)):
+        raise _RemoteBad(f"backup 的 sha1 不是 40 位小写十六进制：{_shown(sha1)}")
+    return Backup(url, size, sha1)
 
 
 def _new_hero(entry) -> NewHero | None:
@@ -1102,6 +1173,38 @@ def missing_bundled(manifest: Manifest | None = None) -> list[AssetItem]:
     return [item for item in manifest.items if item.bundled and not item.path.exists()]
 
 
+def _backup_of(item: AssetItem, local: dict) -> Backup | None:
+    """这一张用得上备用地址上的副本吗（被 wiki 拦下、冷却期间改从备用地址下，见模块说明）：用得上时交回副本，不然为 None。
+
+    - 复刻的改版（update.USE_MIRROR 为假，每次看）一概不用：读清单时已经去掉了，调用方自己造的清单项也不用。
+    - 清单项带 mirror（本来就在备用地址上）、bundled 的不用。
+    - 覆盖清单（local）里记着 wiki 上更新过、和清单不一样的版本（effective 换了大小或校验值）的不用：副本是清单那一版，
+      比 wiki 上的旧；下了它，is_present 只比大小，大小碰巧一样时一直当成在，wiki 上的新版本再也下不到。这几张等冷却过了
+      照旧从 wiki 下。地址换了、内容没变的照用。
+    - 从卡面现裁的、裁法写坏了（不是 6 个数）的不用：下好以后记不下现裁的记录（load_local 丢掉），一直算缺、每次都重下。
+    - 照原样下载的、副本的大小或校验值和这一项的不一样的不用（清单写错了：副本应当就是 wiki 上那张）：is_present 按这一项的
+      大小认，存下这样的副本一直算缺、每次都重下。"""
+    backup = item.backup
+    if backup is None or item.mirror or item.bundled or not update.USE_MIRROR:
+        return None
+    if item.crop is not None and not (len(item.crop) == 6 and all(_finite(v) for v in item.crop)):
+        return None
+    if item.crop is None and ((item.size and backup.size != item.size) or (item.sha1 and backup.sha1 != item.sha1)):
+        return None
+    current = effective(item, local)
+    if (current.size, current.sha1) != (item.size, item.sha1):
+        return None
+    return backup
+
+
+def backup_ready(items) -> list[AssetItem]:
+    """items 里用得上备用地址上的副本的（_backup_of）：wiki 还在冷却时，悬浮窗只拿这几张自动开始下载（download 直接从备用
+    地址下，不碰 wiki），其余的照旧等到点。不是 AssetItem 的不算。只读。"""
+    with _local_lock:
+        local = load_local()
+    return [item for item in items or () if isinstance(item, AssetItem) and _backup_of(item, local) is not None]
+
+
 # ---------------------------------------------------------------- 从卡面现裁
 
 
@@ -1559,9 +1662,11 @@ def is_own_failure(reason) -> bool:
     或内容对不上、卡面裁不出（CROP_FAILED）、清单里没有地址或卡面的校验值等。个别几张这样下不了时隔天再自动下载（见模块
     说明「个别图片一直下不了」）。被站点防护拦下暂停（is_paused）、取消（CANCELLED）、写不进（is_write_error）、没接上裁图
     （NO_CROPPER）、wiki 上已删除（GONE）、建不了下载会话（NO_SESSION：对每一张都一样）、最后报成限流（429、503：站点那边
-    忙，见 _THROTTLED_REASONS）的不算，原因不明的（不是文字）也不算。"""
+    忙，见 _THROTTLED_REASONS）、从备用地址上的副本下不成（BACKUP_FAILED：wiki 上照常有，冷却过了从 wiki 下）的不算，
+    原因不明的（不是文字）也不算。"""
     return (isinstance(reason, str) and reason not in (CANCELLED, NO_CROPPER, GONE) and reason not in _THROTTLED_REASONS
-            and not is_paused(reason) and not is_write_error(reason) and not _no_session(reason))
+            and not is_paused(reason) and not is_write_error(reason) and not _no_session(reason)
+            and not reason.startswith(BACKUP_FAILED))
 
 
 def _reasons(failed) -> list | None:
@@ -1807,6 +1912,96 @@ def _get_mirror_image(job: _Job, fetcher: _Fetcher, sleep: Callable[[float], Non
             return _keep(job, data, stop)
         return problem  # 地址里带内容的 SHA-1，内容对不上是这一张坏了，没有 wiki 接口可问
     return reason
+
+
+class _BackupLine:
+    """一轮下载里改从备用地址下的各下载线程共用（见 _get_backup_image）：连着 BACKUP_DOWN 张试满次数都没得到回话时，认作
+    备用地址整个连不上（down 记下最后一张的原因），这一轮其余的不再请求。中间有得到回话的（图片、404 等）从头数。"""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._streak = 0
+        self.down: str | None = None
+
+    def note(self, unanswered: str | None) -> None:
+        """一张下完：unanswered 是试满次数都没得到回话时的原因，得到过回话为 None。"""
+        with self._lock:
+            if unanswered is None:
+                self._streak = 0
+                return
+            self._streak += 1
+            if self._streak >= BACKUP_DOWN:
+                self.down = unanswered
+
+
+def _get_backup_image(job: _Job, fetcher: _Fetcher, line: _BackupLine, sleep: Callable[[float], None], stop):
+    """从备用地址上的副本（清单项的 backup）下一张图片：被 wiki 拦下以后这一轮还没下好的、冷却期间要下的（见 download）。
+    返回 None（存好了）或这一张的结果（失败的原因以 BACKUP_FAILED 开头，含 CANCELLED、写不进）。
+
+    同 _get_mirror_image：404、403、内容对不上、拿到网页只算这一张失败、不再试，不问 wiki 的接口；限流（429、503）、网络出错
+    按 BACKOFF 等过再试，最多 RETRIES 次。取图器不带 gate：回话不算进 wiki 的被拦、限流和冷却期间的试探，wiki 那边的冷却、
+    被拦判断不受它影响。备用地址认作连不上（line.down）以后不再请求，照网络出错算失败。存下见 _keep_backup。"""
+    backup = job.item.backup
+    if backup is None:  # 调用方挑的都有副本（_backup_of）；万一没有，不去别处下
+        return f"{BACKUP_FAILED}：清单里没有备用地址"
+    reason = "未尝试"
+    answered = False
+    backoff = False
+    for attempt in range(RETRIES):
+        if _stopped(stop):
+            return CANCELLED
+        if line.down is not None:
+            return f"{BACKUP_FAILED}：{line.down}（备用地址连不上，没有再试）"
+        if backoff and _wait(BACKOFF[min(attempt - 1, len(BACKOFF) - 1)], sleep, stop):
+            return CANCELLED
+        try:
+            data = fetcher.get(backup.url, stop)
+        except Blocked as e:  # 403 带网页、拿到的是网页：这一张失败，不按 wiki 被拦算
+            line.note(None)
+            return f"{BACKUP_FAILED}：{e}"
+        except DownloadError as e:
+            reason = str(e)
+            answered = answered or e.status is not None
+            if e.status in (403, 404):  # 同一个地址再要一次多半还是一样
+                line.note(None)
+                return f"{BACKUP_FAILED}：{reason}"
+            backoff = True
+            continue
+        line.note(None)
+        problem = _check(job.item, data, backup.sha1, backup.size)
+        if problem is not None:
+            return f"{BACKUP_FAILED}：{problem}"
+        return _keep_backup(job, data, stop)
+    line.note(None if answered else reason)
+    return f"{BACKUP_FAILED}：{reason}"
+
+
+def _keep_backup(job: _Job, data: bytes, stop) -> str | None:
+    """存下从备用地址下到、核对过的副本（_get_backup_image）：副本就是最终的文件，从卡面现裁的也直接存，不下卡面、不裁。
+    取消以后不再写文件（同 _keep）。用得上副本的，覆盖清单里没有和清单不一样的 wiki 上的更新（_backup_of），覆盖清单这样记：
+    - cropped：从卡面现裁的记一笔，卡面是清单里那张（SHA-1）、裁法是清单里的、大小是副本的。副本就是照这张卡面、这份裁法裁出来
+      的角色照，is_present 照它认作在，下次启动不再重下；清单或 wiki 上换了卡面、改了裁法时记录对不上，照常从 wiki 重下卡面再裁。
+      照原样下载的不记，以前留下的现裁记录清掉（同 _keep）。
+    - updated：不记。副本就是清单那一版，没有 wiki 上的更新可记；以后 wiki 上更新了，照常从 wiki 下的时候问接口、记下。
+      这一张以前留下的（和清单一样的那种）清掉。
+    - gone：清掉。wiki 上已删除（这一轮刚查到的，或以前记的、用户点「重试」的）、从备用地址下到了，文件在了就不再算缺；
+      wiki 上没有了也就没有新版本。
+    - failed：清掉，下好了不再是「下载失败、隔天再试」。下不成时也不记（BACKUP_FAILED 不算这一张自己的问题）。
+    先存图、后记录：中途断电只是下次重下一遍。"""
+    if _stopped(stop):
+        return CANCELLED
+    item = job.item
+    try:
+        _save(item, data)
+    except OSError as e:  # 写不进：同 _keep，和网络出错分开记
+        return f"{WRITE_FAILED}：{type(e).__name__}: {e}"
+    cropped = None
+    if item.crop is not None:
+        cropped = {"card": item.sha1, "crop": list(item.crop), "size": len(data)}
+    local = load_local()
+    if cropped or any(item.name in local[section] for section in LOCAL_SECTIONS):
+        _update_local(item.name, cropped=cropped)
+    return None
 
 
 def _get_image(job: _Job, fetcher: _Fetcher, gate: _Gate, sleep: Callable[[float], None], stop):
@@ -2105,15 +2300,38 @@ class _Book:
         return ok, failed
 
 
-def _settle(before: Cooldown | None, gate: _Gate, book: _Book, now: float) -> None:
+def _backup_to_paused(book: _Book, indexes, stop) -> None:
+    """因为 wiki 被拦、还在冷却才改从备用地址下的这几张，备用地址也没下成的（连不上、这一张不在上面、内容对不上）改记成
+    暂停（PAUSED 开头，后面带上备用地址那边的原因）：wiki 上照常有这一张，冷却到点再从 wiki 下，悬浮窗照旧提示几点几分起
+    自动继续，不当成下载失败、不提示检查网络。取消（退出程序）时不改。"""
+    if _stopped(stop):
+        return
+    for index in indexes:
+        outcome = book.done.get(index)
+        if isinstance(outcome, str) and outcome.startswith(BACKUP_FAILED):
+            book.done[index] = f"{PAUSED}（{outcome}）"
+
+
+def _unsettled(book: _Book, job: _Job) -> bool:
+    """被拦下的这一轮里这一张还没下好：没处理到（含还等着问接口、按新地址再下的）、被拦时收手的（CANCELLED）、认出被拦的
+    那一张和同一批的（PAUSED）。已经有了别的结果的（下好了、wiki 上已删除、这一张自己的问题）不算。"""
+    if job.index not in book.done:
+        return True
+    outcome = book.done[job.index]
+    return outcome == CANCELLED or is_paused(outcome)
+
+
+def _settle(before: Cooldown | None, gate: _Gate, book: _Book, now: float, cooling: bool = False) -> None:
     """一轮下完以后的冷却记录：被拦了记下冷却到什么时候、认出被拦的是哪一张（冷却期间的试探请求仍被拒时不改）；下全了
     清掉；冷却期间的试探通了、又没下全（取消了、有别的失败）时把到点的时刻提前到现在：之后照旧按慢速下，重启以后也不用
-    再等。"""
+    再等。
+    cooling：这一轮开始时还在冷却。冷却期间下全了、试探却没通过（要下的都从备用地址下好了，没向 wiki 发请求）时记录不动：
+    wiki 那边还没试过，到点以前再有要从 wiki 下的（最新清单带来新的图片）照旧等到点，再被拦照旧翻倍。"""
     if gate.blocked is not None:
         if not gate.blocked_probe:
             _note_block(before, gate.blocked, now, gate.blocked_item)
     elif book.complete():
-        if before is not None:
+        if before is not None and not (cooling and not gate.passed):
             _write_cooldown(None)
     elif gate.passed and before is not None and before.until > now:
         _write_cooldown(dataclasses.replace(before, until=now))
@@ -2149,13 +2367,19 @@ def download(
     stats：给了时在这一轮结束时填好（正常下完、取消、被拦、出错都填，出错时能填多少填多少），记这一轮的用时：
     seconds（总秒数，墙上时间，含先下一遍、问接口、按新地址再下三段）、total（开始时要下的张数）、ok、failed（成功的、
     失败的张数）、blocked（被站点防护拦下）、paused（这一轮提前停下：取消或被拦）、threads（同时几条连接）、slow（是不是
-    被拦过以后的慢速）、slowest（最慢的 5 张，按秒数从慢到快；每张 name 是 dir/file、s 是秒数、bytes 是写好的文件的字节数）。
+    被拦过以后的慢速）、slowest（最慢的 5 张，按秒数从慢到快；每张 name 是 dir/file、s 是秒数、bytes 是写好的文件的字节数）、
+    backup（从备用地址上的副本下好的张数）。
     一张的用时从开始请求算到写完文件或认出失败，含等限速、等领到的时刻和重试前的退避；同一张下了两遍的加在一起。
     不给 stats 时不记这些，下载和返回值都不变。
 
     分三步：先把每张图片下一遍；旧地址 404、内容和清单对不上的攒起来，按所在的 wiki 每 API_BATCH 张一批问接口；地址、校验值
     换了的再下一次。哪一步被拦都整体停下（模块说明「被拦就全部停下」）。清单项带 api 字段、来自别的站点时，也跟着一起停、
     一起冷却：分开各停各的要另记冷却、另出提示，用户看到的说法也更绕。
+    备用地址上的副本（模块说明「被拦、冷却期间改从备用地址下」）：还在冷却时，用得上副本的（_backup_of）在这三步之前直接从
+    备用地址下，不算进 wiki 的试探；哪一步被拦，wiki 停下以后，这一轮还没下好的（没处理到的、收手的、认出被拦的那一张、
+    还等着问接口或再下一次的）里用得上副本的改从备用地址下完。wiki 上已删除的（GONE）用得上副本的也在这时改从备用地址下，
+    没下成的照旧按 GONE 交回。从备用地址下的照平时的速度（workers 条连接、每秒的上限），
+    取图器不带 gate（_get_backup_image）；被拦、冷却记录照旧（_settle），返回值里它们照下好、失败算，不算暂停。
 
     下载线程是守护线程，连接由各线程自己关；取消时只给它们 STOP_GRACE 秒收尾，不等卡在网络上的：卡住的请求（对方不回话、
     正文读到一半不再来）打断不了，从别的线程关连接也没用，等的话要等到超时（TIMEOUT），退出程序时进程
@@ -2170,18 +2394,25 @@ def download(
         # 上一次认出被拦的那一张排到最后（模块说明「冷却」）：试探请求、接着下的头一个请求都不用它；排序是稳定的
         todo.sort(key=lambda item: item.name == before.item)
     slow = before is not None
+    cooling = slow and before.active(now)
     # 下载线程看的停止标志：调用方的 stop 由 _Book.run 转过去（stop 可能只是个函数，不能等它），被拦时由认出的线程当场置位，
     # download 返回（含出错）时也置位，之后下载线程不再开始新的请求
     halt = threading.Event()
-    gate = _Gate(halt, probing=slow and before.active(now))
-    threads = SLOW_WORKERS if slow else max(1, WORKERS if workers is None else workers)
+    gate = _Gate(halt, probing=cooling)
+    normal = max(1, WORKERS if workers is None else workers)
+    threads = SLOW_WORKERS if slow else normal
     gap = SLOW_INTERVAL if slow else None
     book = _Book(todo, progress)
     local = load_local()
-    cut = cropper if cropper is not None else _current_cropper(todo)
+    # 还在冷却：用得上副本的直接从备用地址下，不先试 wiki（模块说明「被拦、冷却期间改从备用地址下」）
+    early = {index for index, item in enumerate(todo) if cooling and _backup_of(item, local) is not None}
+    # 从备用地址下的不裁（副本就是裁好的角色照）：只为要从 wiki 下的那几张接上裁图
+    cut = cropper if cropper is not None else _current_cropper([i for n, i in enumerate(todo) if n not in early])
     jobs = [_Job.of(index, item, local, cut) for index, item in enumerate(todo)]
-    # 三段共用：每秒最多 RATE 个请求合在一起算，新一段的第一个请求也和上一段的隔开（_Pace）
+    # 三段共用：每秒最多 RATE 个请求合在一起算，新一段的第一个请求也和上一段的隔开（_Pace）；从备用地址下的也用它
     pace = _Pace()
+    line = _BackupLine()
+    spared: set[str] = set()  # 从备用地址下好的（dir/file）：计数、统计用
 
     def pages() -> _Fetcher:
         return _Fetcher(opener, sleep, gap, pace=pace, gate=gate)
@@ -2203,24 +2434,72 @@ def download(
                 timing.saved(job)
         return out
 
+    def from_backup(chosen: list[_Job]) -> None:
+        """这几张改从备用地址上的副本下（平时的速度，自己的停止标志：wiki 那边被拦置上的 halt 管不着它）。"""
+        if not chosen or _stopped(stop):
+            return
+        spare_halt = threading.Event()
+
+        def spare(job: _Job, fetcher: _Fetcher) -> list:
+            began = clock_now()
+            try:
+                outcome = _get_backup_image(job, fetcher, line, sleep, spare_halt)
+            except BaseException:  # 取消：用时照样记
+                timing.add(job, began, saved=False)
+                raise
+            timing.add(job, began, saved=outcome is None)
+            if outcome is None:
+                spared.add(job.item.name)
+            return [(job, outcome)]
+
+        try:
+            book.run(chosen, normal, lambda: _Fetcher(opener, sleep, None, pace=pace), spare, stop, spare_halt,
+                     _Gate(spare_halt), "assets_backup")
+        finally:
+            spare_halt.set()
+
     ok: list[str] = []
     failed: list[tuple[str, str]] = []
     try:
         try:
-            later = book.run(jobs, threads, pages, image, stop, halt, gate, "assets")
-            if later and book.going(stop, halt):
-                later = book.run(_batches(later), 1, lambda: _Fetcher(opener, sleep, API_INTERVAL, pace=pace, gate=gate),
-                                 ask, stop, halt, gate, "assets_api")
+            from_backup([job for job in jobs if job.index in early])
+            wiki = [job for job in jobs if job.index not in early]
+            if wiki and not _stopped(stop):
+                later = book.run(wiki, threads, pages, image, stop, halt, gate, "assets")
                 if later and book.going(stop, halt):
-                    book.run(later, threads, pages, image, stop, halt, gate, "assets")
+                    later = book.run(_batches(later), 1,
+                                     lambda: _Fetcher(opener, sleep, API_INTERVAL, pace=pace, gate=gate),
+                                     ask, stop, halt, gate, "assets_api")
+                    if later and book.going(stop, halt):
+                        book.run(later, threads, pages, image, stop, halt, gate, "assets")
+            blocked = gate.blocked is not None
+            if blocked or GONE in book.done.values():
+                # 被拦下：wiki 已全部停下（halt），这一轮还没下好的里用得上副本的改从备用地址下完；在路上的 wiki 请求回来也
+                # 不写文件（_keep 看 halt）。wiki 上已删除的（GONE，被不被拦都一样）用得上副本的也改从备用地址下：备用地址上
+                # 存着全部图片。覆盖清单重读：这一轮从 wiki 下的可能刚记了更新，记成已删除时也清掉了这一张以前的更新记录
+                halt.set()
+                local = load_local()
+                rest = [job for job in wiki
+                        if ((blocked and _unsettled(book, job)) or book.done.get(job.index) == GONE)
+                        and _backup_of(job.item, local) is not None]
+                gone = {job.index for job in rest if book.done.get(job.index) == GONE}
+                for job in rest:
+                    book.done.pop(job.index, None)
+                from_backup(rest)
+                for index in gone:
+                    # 已删除的从备用地址也没下成（含取消）：照旧算 wiki 上已删除，记录（_refreshed 记的）照旧隔几天再试
+                    if book.done.get(index, GONE) is not None:
+                        book.done[index] = GONE
+                _backup_to_paused(book, {job.index for job in rest} - gone, stop)
+            _backup_to_paused(book, early, stop)
         finally:
             halt.set()
-        _settle(before, gate, book, clock_now())
+        _settle(before, gate, book, clock_now(), cooling)
         ok, failed = book.result(gate.blocked is not None)
         _note_failed(deferred(failed))
         return ok, failed
     finally:
-        _note_run(todo, ok, failed)
+        _note_run(todo, ok, failed, spared)
         if stats is not None:
             try:
                 stats.update({
@@ -2234,6 +2513,7 @@ def download(
                     "threads": threads,
                     "slow": slow,
                     "slowest": timing.slowest(),
+                    "backup": len(spared),
                 })
             except Exception:  # noqa: BLE001  统计不能影响下载
                 pass
@@ -2250,12 +2530,12 @@ STATUS_MISSING_MAX = 30  # 缺的图片最多列这么多张的文件名
 _status_cache: tuple[float, dict] | None = None
 
 
-def _note_run(todo: list[AssetItem], ok: list[str], failed: list[tuple[str, str]]) -> None:
-    """一轮下载结束：按清单项的 mirror 数成功的从哪下的，失败的去掉暂停、取消的（没试完）；记进这次运行的计数，
-    并作废 report_status 留着的结果（缺的少了）。出错时只少这一轮的计数。"""
+def _note_run(todo: list[AssetItem], ok: list[str], failed: list[tuple[str, str]], spared=()) -> None:
+    """一轮下载结束：按清单项的 mirror 数成功的从哪下的（spared：从备用地址上的副本下好的，也算从备用地址下的），失败的
+    去掉暂停、取消的（没试完）；记进这次运行的计数，并作废 report_status 留着的结果（缺的少了）。出错时只少这一轮的计数。"""
     global _status_cache
     try:
-        mirror = {item.name for item in todo if item.mirror}
+        mirror = {item.name for item in todo if item.mirror} | set(spared)
         bad = sum(1 for _name, reason in failed
                   if not (is_paused(reason) or (isinstance(reason, str) and reason.startswith(CANCELLED))))
         with _run_lock:

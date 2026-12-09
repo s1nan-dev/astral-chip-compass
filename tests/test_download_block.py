@@ -1229,6 +1229,49 @@ class BlockedNoticeTest(OverlayCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.errors.entries(), [])
 
+    def test_startup_cooldown_backup_first(self):
+        """启动时还在冷却：用得上备用地址上的副本的（下载模块的 backup_ready）照样马上下，只交这几张给下载模块（它直接从备用
+        地址下，不碰 wiki），按平时的下载算（不按被拒绝过以后的慢速）；下完其余的照旧写明几点几分接着下其余几张，到点再下。"""
+        self.pause = assets.Cooldown(T0 + 35 * 60, 35, T0, "HTTP 567")
+        self.services.assets.backup_ready = lambda items: [name for name in items if name != "heroes/b.png"]
+
+        def spare():
+            self.missing = ["heroes/b.png"]
+            return ["heroes/a.png", "chips/c.png"], []
+
+        def rest():
+            self.pause = None
+            self.missing = []
+            return ["heroes/b.png"], []
+
+        self.rounds = [spare, rest]
+        w = self.w
+        self.assertTrue(w.check_assets())
+        self.assertEqual(self.calls, [(["heroes/a.png", "chips/c.png"], False, False)])
+        when = resume_time(T0 + 35 * 60, T0)
+        self.assertEqual(self.text(), "⚠ " + DOWNLOAD_BLOCKED.format(time=when, n=1))
+        self.assertEqual(w.background.assets_state[0], "blocked")
+        self.clock.t = T0 + 35 * 60 + 1
+        self.fire()
+        self.assertEqual(self.calls[1], (["heroes/b.png"], False, False))
+        self.assertNotIn("assets", w.notice_model.texts())
+        self.assertEqual(self.errors.entries(), [])
+
+    def test_blocked_but_all_from_backup(self):
+        """这一轮被拦下、其余的都从备用地址上的副本下好了（下载模块交回没有暂停的、没有失败的，冷却照记）：不提示暂停、几点
+        几分接着下，照常收起、写下载完成，不写被拦的错误记录。"""
+        def run():
+            self.pause = assets.Cooldown(T0 + 35 * 60, 35, T0, "HTTP 567（测试）")
+            self.missing = []
+            return ["heroes/a.png", "heroes/b.png", "chips/c.png"], []
+
+        self.rounds = [run]
+        w = self.w
+        self.assertTrue(w.check_assets())
+        self.assertNotIn("assets", w.notice_model.texts())
+        self.assertIn(DOWNLOAD_DONE, w.status.status_text())
+        self.assertEqual(self.errors.entries(), [])
+
     def test_retry_during_cooldown(self):
         """冷却期间点「重试」：交给下载模块（它只试一个请求）。仍被拒：到点的时刻照旧（下载模块没改冷却记录），点之前排的
         「到点接着下」作废（后来才到也不下载、不再排，计时器不越排越多）；离上一次试不到 RETRY_GAP_S 秒再点不算（连点只试

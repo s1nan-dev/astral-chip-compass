@@ -20,6 +20,7 @@ from advisor.engine import (
     Scorer,
     advise,
     reward_rounds_left,
+    rewards_ahead,
     shown_percents,
 )
 from advisor.engine.advice import series_near
@@ -173,11 +174,11 @@ class MechanicsTest(Base):
         self.assertIn("减速", hs.traits)
         self.assertIn("下次移动 -2", hs.why)
         own = {c: r.score for r in hs.rules if r.origin == "角色" for c in r.chips}
-        self.assertEqual((own["标靶"], own["手持风扇-大"], own["手持风扇-小"], own["电击手套"]), (60, 30, 30, 40))
-        # 电击手套在使用主动技能后触发，范围伤害也施加渊蚀印记：角色专属规则 +40，高于「技能依赖」的 +30，
+        self.assertEqual((own["标靶"], own["手持风扇-大"], own["手持风扇-小"], own["电击手套"]), (60, 30, 30, 70))
+        # 电击手套在使用主动技能后触发，范围伤害也施加渊蚀印记：角色专属规则 +70，高于「技能依赖」的 +30，
         # 自动层最高的一条是角色专属规则，「技能依赖」按三成叠加
         gloves = self.parts("赛克斯", "电击手套", use_player=False)
-        self.assertEqual([(p.origin, p.score) for p in gloves if p.label == "角色专属规则"], [("角色", 40)])
+        self.assertEqual([(p.origin, p.score) for p in gloves if p.label == "角色专属规则"], [("角色", 70)])
         self.assertEqual([(p.origin, p.score) for p in gloves if p.label == "其他特性"], [("技能依赖", 9)])
         top = [p for p in self.parts("赛克斯", "运动手环", map="决赛大赛场") if p.label == "特性" and p.score > 0]
         self.assertEqual([(p.origin, p.score) for p in top], [("减速", 50)])
@@ -410,7 +411,7 @@ class OpinionValuesTest(Base):
             parts = sc.parts(chip, (), rnd)
             base = sum(p.score for p in parts if p.score > 0 and p.label != "成长分")
             every = cfg["reward_every"]
-            f = reward_rounds_left(rnd, sc.cap, every) / reward_rounds_left(1, sc.cap, every)
+            f = rewards_ahead(sc.db, rnd, sc.cap, every) / rewards_ahead(sc.db, 1, sc.cap, every)
             return next((p for p in parts if p.label == "收入折算"), None), base, f
 
         # 美咲（不带「经济」）：从那一轮起再减半，整句接 LATE_INCOME_NOTE；恋（带「经济」）：星币多用于转账给队友，

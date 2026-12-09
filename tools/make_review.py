@@ -236,6 +236,8 @@ def rule_conditions(rule, difficulty_label: dict) -> str:
         bits.append(f"已持有：{'、'.join(sorted(rule.needs_owned))}之一")
     if rule.max_round is not None:
         bits.append(f"第 {rule.max_round} 轮及以前")
+    if rule.min_round is not None:
+        bits.append(f"第 {rule.min_round} 轮起")
     if rule.difficulty is not None:
         bits.append(f"只在{difficulty_label.get(rule.difficulty, rule.difficulty)}难度")
     if rule.needs_source:

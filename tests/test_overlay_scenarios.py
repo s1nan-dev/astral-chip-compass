@@ -666,11 +666,14 @@ class RealGameFlowTest(ScenarioBase):
         self.assertEqual(w.status.summary_plain, "已补录：紫色飞星。等待下一次筹码三选一")
         self.assertEqual(self.logbook.picks[-1], (offer_id, "紫色飞星", "supplement"))  # 补录的另带 via
         self.assertFalse(w.panel.property("attention"))
-        self.assertTrue(w.owned_card.isHidden())
+        self.assertIsNone(w.owned.missed_row())  # 补录行收掉了
+        # 异变图书馆发放「未解的形态」：「已有筹码」卡片里只留它的补录按钮这一行（没有它时整张卡片收起）
+        self.assertFalse(w.owned_card.isHidden())
+        self.assertFalse(w.granted_row.isHidden())
         self.assertEqual(w.chip_grid.names(), ["“8面”骰子", "紫色飞星"])
 
     def test_progress_cap_used_in_next_advice(self):
-        """读到进度条上的红叉（17）后，之后的推荐按它算：收入折算的悬停明细写「到进度上限（17）前」。"""
+        """读到进度条上的红叉（17）后，之后的推荐按它算：收入折算的悬停明细按进度上限 17 估之后还剩 0.4 次轮次奖励。"""
         play(self.game, "读到进度上限")
         self.assertEqual(self.game.session.game.progress_cap, 17)
         play(self.game, "升到 3 星")
@@ -678,7 +681,7 @@ class RealGameFlowTest(ScenarioBase):
         self.assertTrue(later)
         self.assertTrue(all(ev.state.progress_cap == 17 for ev in later))
         tips = [plain(self.w.advice.name_tooltip(slot)) for slot in range(3)]
-        self.assertTrue(any("进度上限（17）" in t for t in tips), tips)
+        self.assertTrue(any("照一局通常的长度估，之后约还有 0.4 次轮次奖励" in t for t in tips), tips)
 
     def test_support_hero_gets_gold_star(self):
         """真人对局第 10 轮：已有紫色飞星时出了金色飞星和星币锤，辅助角色（芬妮）首推金色飞星，标 ★ 显示在最上面。"""

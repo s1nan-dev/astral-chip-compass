@@ -160,7 +160,7 @@ class ReasonShortTest(unittest.TestCase):
         self.assertEqual(part_pill(tier).text, "筹码方案：推荐")
         self.assertEqual(part_pill(tier).tip, "筹码方案「默认推荐」：推荐")
         self.check(part_pill(tier), tier)
-        adv = advise(self.db, State(hero="凛", rerolls=2), ["大背包", "书签", "标靶"])
+        adv = advise(self.db, State(hero="凛", rerolls=2), ["大背包", "书签", "夹心饼干-一般"])
         e = next(x for x in adv.evals if x.chip.name == "大背包")
         # 必选：悬停说明是该角色默认推荐的攻略原文（[[player]] 的 note），短句照旧
         note = self.db.player_synergy["凛"].note
@@ -177,7 +177,7 @@ class ReasonShortTest(unittest.TestCase):
         import dataclasses
         bare = dataclasses.replace(self.db, player_synergy={
             **self.db.player_synergy, "凛": dataclasses.replace(self.db.player_synergy["凛"], note="")})
-        e = next(x for x in advise(bare, State(hero="凛", rerolls=2), ["大背包", "书签", "标靶"]).evals
+        e = next(x for x in advise(bare, State(hero="凛", rerolls=2), ["大背包", "书签", "夹心饼干-一般"]).evals
                  if x.chip.name == "大背包")
         lift_core([e], 10, CORE_LEAD)
         self.assertEqual(next(p for p in e.parts if p.label == "玩家思路").reason,
@@ -393,8 +393,8 @@ class ReasonShortTest(unittest.TestCase):
         self.assertEqual([part_pill(p).text for p in bank], ["配合队友：茉莉"])
 
     def test_difficulty_income_endless(self):
-        """难度「难度：生存类」；收入折算写缺点本身：有星币收入时写剩余轮次「收入剩余 14 轮」，只有星光收入时写
-        剩余的兑现次数「星光剩余 2 次兑现」，轮次待识别时「星币不再用于升星」；循环往复写增加的刷新和三选一。
+        """难度「难度：生存类」；收入折算写缺点本身：有星币收入时写之后约还能打几轮「收入约剩 7 轮」，只有星光收入时写
+        之后约还有几次兑现「星光约剩 1 次兑现」，轮次待识别时「星币不再用于升星」；循环往复写增加的刷新和三选一。
         收入折算是扣分（橙色），标签上不写分值。"""
         for chip in ("医疗箱-完备治疗", "摩托头盔-中级"):  # 摩托头盔：经常挑战怪物的角色另有说明，短句相同
             hard = self.part("难度", "美咲", chip)
@@ -403,15 +403,20 @@ class ReasonShortTest(unittest.TestCase):
         # 纯收入筹码的正分只有内置分，现在没有可折的分：这一条用内置分照旧计入的副本
         db = self.scaled(0.5)
         coins = self.part("收入折算", "凛", "小猪存钱罐", db=db, round=3, map="异变图书馆")
-        m = re.fullmatch(r"收入剩余 (\d+) 轮", part_pill(coins).text)
+        m = re.fullmatch(r"收入约剩 (\d+) 轮", part_pill(coins).text)
         self.assertTrue(m, part_pill(coins).text)
-        self.assertIn(f"前还有 {m.group(1)} 轮", coins.reason)
+        whole = re.fullmatch(r"星币收入按剩余兑现次数折算：照一局通常的长度估，之后约还有 (\d+\.\d) 轮", coins.reason)
+        self.assertTrue(whole, coins.reason)
+        # 标签上的整数是整句那个一位小数四舍五入
+        self.assertEqual(int(m.group(1)), int(float(whole.group(1)) + 0.5))
         self.assertEqual(part_pill(coins).tone, "minus")
         self.check(part_pill(coins), coins)
         star = self.part("收入折算", "茉莉", "银行卡-余额少", db=db, star=3, round=12)
-        m = re.fullmatch(r"星光剩余 (\d+) 次兑现", part_pill(star).text)
+        m = re.fullmatch(r"星光约剩 (\d+) 次兑现", part_pill(star).text)
         self.assertTrue(m, part_pill(star).text)
-        self.assertIn(f"前还有 {m.group(1)} 次轮次奖励", star.reason)
+        whole = re.match(r"星光收入按剩余兑现次数折算：照一局通常的长度估，之后约还有 (\d+\.\d) 次轮次奖励", star.reason)
+        self.assertTrue(whole, star.reason)
+        self.assertEqual(int(m.group(1)), int(float(whole.group(1)) + 0.5))
         self.check(part_pill(star), star)
         full = self.part("收入折算", "茉莉", "小猪存钱罐", db=db, star=3)  # 轮次待识别：只有满 3 星这一项
         self.assertIn("已达到 3 星，星币不再用于升星", full.reason)
@@ -854,18 +859,18 @@ class TipLinesTest(unittest.TestCase):
                     self.assertTrue(all(len(line) <= TIP_LINE + 4 for line in tip_lines(text)))
 
     # 65～72 个字、按每行约 32 字算是三行，但断在标点之后分成两行也放得下的两句
-    INCOME = ("星光收入按剩余兑现次数折算：到进度上限（16）前还有 1 次轮次奖励；"
+    INCOME = ("星光收入按剩余兑现次数折算：照一局通常的长度估，之后约还有 1.1 次轮次奖励；"
               "已持有「金色飞星」，星光层数还会增加对首领的伤害，折算幅度减半")
     LOCK = ("选择后锁定「充能」「标记」流派，「星光」「治愈」流派的筹码本局不再出现；"
             "本局不再出现的高适配度筹码：ATM机；额外电池下次出现率 4% → 5%")
 
     def test_two_lines_when_they_fit(self):
-        """两行放得下就两行：65～72 个字的说明断在标点之后能分成每行不超过 36 字的两行时不分三行
-        （之前收入折算那句分成「……到进度上限（16）/ 前还有 1 次轮次奖励；……」23 / 22 / 21 字三行）。
-        两行要超过 36 字时照旧分三行。"""
+        """两行放得下就两行：锁定流派那句断在标点之后能分成每行不超过 36 字的两行时不分三行。
+        收入折算那句 71 个字，断在标点后仍超过 36 字，照旧分三行。"""
         with tip_names_as(self.names):
-            self.assertEqual(tip_lines(self.INCOME), ["星光收入按剩余兑现次数折算：到进度上限（16）前还有 1 次轮次奖励；",
-                                                      "已持有「金色飞星」，星光层数还会增加对首领的伤害，折算幅度减半"])
+            self.assertEqual(tip_lines(self.INCOME), ["星光收入按剩余兑现次数折算：照一局通常的长度估，",
+                                                      "之后约还有 1.1 次轮次奖励；已持有「金色飞星」，",
+                                                      "星光层数还会增加对首领的伤害，折算幅度减半"])
             self.assertEqual(tip_lines(self.LOCK), ["选择后锁定「充能」「标记」流派，「星光」「治愈」流派的筹码本局不再出现；",
                                                     "本局不再出现的高适配度筹码：ATM机；额外电池下次出现率 4% → 5%"])
             # 两行分不出不超过 36 字的（第二段 38 字）：照旧三行

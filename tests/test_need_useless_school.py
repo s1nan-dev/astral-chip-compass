@@ -85,10 +85,9 @@ class DefaultAdviceTest(unittest.TestCase):
         self.assertTrue(scorer.locks_useless_school("标记喷罐"))
         adv = advise(db, st, offer)
         self.assertEqual(lifted(adv), [])
-        # 剩 4 次刷新、之后约 1.4 次三选一：按 2 次留、再多留 1 次以防估少，多出来的 1 次不计代价、只刷一次，不如
-        # 手持风扇-大：刷新排第二（只影响刷新的位置）
-        self.assertEqual((adv.reroll.kept, adv.reroll.spare, adv.reroll.chain), (3, 1, 1))
-        self.assertEqual(order(adv), ["手持风扇-大", REROLL, "标记喷罐", "夹心饼干-美味"])
+        # 剩 4 次刷新、之后约 0.9 次三选一：按 1 次留、再多留 1 次以防估少，多出来的 2 次不计代价、连着刷，首推刷新
+        self.assertEqual((adv.reroll.kept, adv.reroll.spare, adv.reroll.chain), (2, 2, 2))
+        self.assertEqual(order(adv), [REROLL, "手持风扇-大", "标记喷罐", "夹心饼干-美味"])
 
 
 class SchemeTest(unittest.TestCase):

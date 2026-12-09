@@ -7,7 +7,8 @@
 一个，不能接着用旧的。
 
 另有引擎用的筹码方案（Plan、plan_of）、角色的职业（hero_classes、hero_tendency）、剩余次数的两个换算（harmonic、
-reward_rounds_left）、刷新留给之后的三选一几次（later_picks、reroll_keep：刷新的估值 reroll 和循环往复的估值 parts
+reward_rounds_left）、按一局实际打到的长度估之后还剩几轮、几次轮次奖励（reach_rate、rounds_ahead、rewards_ahead）、
+刷新留给之后的三选一几次（later_picks、reroll_keep：刷新的估值 reroll 和循环往复的估值 parts
 共用，parts 不能导入 reroll），以及之后的三选一出自哪种来源（levelup_sources、endless_sources、mixed_sources、
 next_sources）和按次数怎么分（split_picks）：前瞻（lookahead）和之后选到某筹码的三个概率（chances）共用它们。chances
 不能导入 lookahead（lookahead 导入 parts，parts 又要用 chances 的概率），所以它们放在这里。
@@ -206,6 +207,33 @@ def reward_rounds_left(rnd: int, cap: int, every: int = 3) -> int:
     进度每轮 +1，进度到达上限的那一轮开始时即失败，所以只算 rnd < k < cap 的 k。
     """
     return sum(1 for k in range(rnd + 1, cap) if k % every == 0)
+
+
+def reach_rate(db, k: int) -> float:
+    """一局打到第 k 轮的比例（rules.toml [picks] reach，第 1 项是第 1 轮）。表以外的轮次每多一轮再乘 reach_tail，
+    所以总大于 0，可以当除数。"""
+    cfg = db.rules["picks"]
+    table = cfg["reach"]
+    if k <= 1:
+        return float(table[0])
+    if k <= len(table):
+        return float(table[k - 1])
+    return float(table[-1]) * float(cfg["reach_tail"]) ** (k - len(table))
+
+
+def rounds_ahead(db, rnd: int, cap: int) -> float:
+    """已经打到第 rnd 轮时，之后、进度上限之前预计还能打几轮：一局没有固定的结束轮次（打倒首领就赢），第 k 轮按
+    「打到第 k 轮的比例 ÷ 打到第 rnd 轮的比例」计（reach_rate），只算 rnd < k < cap 的 k（同 reward_rounds_left）。
+    之后没有轮次时为 0：轮次远在表以外时 reach_rate 会小到算成 0，不拿它当除数。"""
+    ahead = sum(reach_rate(db, k) for k in range(rnd + 1, cap))
+    return ahead / reach_rate(db, rnd) if ahead else 0.0
+
+
+def rewards_ahead(db, rnd: int, cap: int, every: int = 3) -> float:
+    """已经打到第 rnd 轮时，之后、进度上限之前预计还有几次轮次奖励：reward_rounds_left 数的那几轮各按打得到的比例计
+    （同 rounds_ahead），不是整数；之后没有轮次奖励时为 0（同 rounds_ahead，不拿算成 0 的比例当除数）。"""
+    ahead = sum(reach_rate(db, k) for k in range(rnd + 1, cap) if k % every == 0)
+    return ahead / reach_rate(db, rnd) if ahead else 0.0
 
 
 def _index(rules) -> dict[str, list[Rule]]:
@@ -608,9 +636,9 @@ class Context:
           不小于 0；State.tasks_done 已知时取两者较大的。同一个筹码记了两次（识别或补录有误）时只数一次。循环往复给的
           额外那次三选一不是任务和筹码商店的三选一、不占一局的那份：这一次就是它、或它选到的筹码在已有筹码里时
           （State.endless_given）扣掉。
-        - 轮次已知时，任务和商店三选一还按「到 end_round 前剩余的轮次比例」收窄（玩家经验：约第 12–14 轮结束）。
+        - 轮次已知时，任务和商店三选一还按「到 end_round 前剩余的轮次比例」收窄（玩家实际对局：一局多在第 10 轮前后结束）。
         - 3 星以后、轮次已知时，任务和商店三选一不低于 _late_floor：一局没有固定的结束轮次，3 星以后还会去筹码商店买，
-          按第 13 轮收窄到 0 以后仍可能还有，进度条走到头之前不估成 0。一局的任务和商店三选一为 0（rules.toml 的
+          按 end_round 收窄到 0 以后仍可能还有，进度条走到头之前不估成 0。一局的任务和商店三选一为 0（rules.toml 的
           task_rate、shop 都写 0）时没有这类三选一，不加下限。
         - 已拿循环往复、它给的额外那次三选一还没给（State.endless_pending，Session 记账）时另加 1 次（PicksLeft.endless）；
           到期那一轮打不到（_endless_too_late）时不加。

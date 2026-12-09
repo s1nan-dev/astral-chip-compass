@@ -184,6 +184,22 @@
   - `SourceSettleTest.*` 失败 → `core.py` 的 `_settle_sources`（起点、扣掉已认准的升星、先不对账的几种情形、横幅没等来三选一时不补、概率行高一星的不补成筹码商店）、`_source_of` 记下的 `row_up`、`_select_opened` 记下的出现之前的星数和扣到这一次头上的星数增加（`_gain`），或 `on_stars` 里调用它的条件（只用采用了的读数，本局结束以后不调）。
   - 有意改了规则（时限、先后、补准的条件），把这里的预期一起改；`test_session_tape` 的期望也会跟着变，照那一节重新生成。
 
+## test_contend.py：异变图书馆选「未解的形态」转变方向的竞争界面——记账给四个方向的推荐，识别流程交过去，悬浮窗显示和收起
+
+- **测试观点**（按测试类分）：
+  - `SessionContendTest`（真实的 Session）：`on_contend` 按当前局面给四个转变方向（`data.transform_targets`）的推荐，发 `contend`：候选是四个方向、没有刷新、局面刷新次数为 0、地图照记下的；同一个局面不重发，已有筹码、角色变了再发（换角色经 `recompute`）；角色待识别时不算推荐，只带四个方向（`advice`、`state` 为 `None`），选了角色以后 `recompute` 给出推荐；`on_contend_gone` 连着 `GONE_FRAMES` 帧才发 `contend_idle`，中间又看到不重发，关掉以后再出现重新给；三选一还显示着时先不给，三选一按关掉结算的那一帧再给；竞争界面不动已有筹码、三选一的编号（之后的第一次三选一还是第 1 次）；事件种类在 `KINDS` 里，`_event_record` 写得出。
+  - `PipelineContendTest`（识别函数换成假的，同 test_pipeline 的 `_FakeReads`；完整读在 `info["contend"]` 里写明竞争界面）：认出的那一帧发 `contend`、不发 `advice`；画面静止、沿用「不是三选一」的结论（不再认字）时照样算竞争界面，不发 `contend_idle`；画面变了、看不到以后第二帧发 `contend_idle`；三选一关掉、紧接着出现竞争界面时先结算三选一，同一帧再给转变方向的推荐。
+  - `OverlayContendTest`（离屏悬浮窗，同 test_overlay_behavior 的 `BehaviorBase`）：收到 `contend` 时两种显示方式下「推荐」卡片都开着，写「选择「未解的形态」的转变方向」和四个方向，没有「刷新」，没有按钮（不能改正），一行显示的摘要里写明；推荐日志不记；收到 `contend_idle` 照三选一关掉的样子收起、回到等待文字；角色待识别时写请选角色、列出四个方向，在角色下拉框里选了角色以后当场换成推荐；三选一关掉以后出现竞争界面、之后的三选一照常给推荐、记进推荐日志；两种事件都在 `EVENT_KINDS` 里。
+- **检证对象**：`advisor/session/core.py` 的 `on_contend`、`on_contend_gone`、`contend_visible`、`contend_state`、`_contend_event`、`recompute`（竞争界面那一段）、`WatchHints.contend`；`advisor/session/selection.py` 的 `SelectTracker.visible`；`advisor/session/events.py` 的 `KINDS`；`advisor/vision/pipeline.py` 的 `FrameProcessor.contend_visible`、`_contend`、`_read_select` 里记竞争界面的那几行；`advisor/ui/overlay_parts/dispatch.py` 的 `on_contend`、`on_contend_idle`，`advice_card.py` 的 `contend_view`、`summary`、`basis`，`state.py` 的 `EV_CONTEND`、`EV_CONTEND_IDLE`。
+- **什么时候要跑**：改了竞争界面怎么认（`chip_select.is_contend_screen`、`_parse_select` 填 `info["contend"]`）、怎么交给记账、记账怎么算转变方向的推荐（局面、去重、关掉的判断），或悬浮窗怎么显示它以后；改了 `build_state` 的可选字段（`_state_extra` 是两边共用的）时也跑。
+- **怎么单独跑**：`python -B tools/run_tests.py --only test_contend`（上次约 2 秒）
+- **需要什么**：不需要识别样本截图、不需要显卡；只读 `data/` 资料库；悬浮窗用 Qt 的 offscreen 平台。
+- **输出怎么看**：同总则。
+- **出错时一般是哪里不对**：
+  - `SessionContendTest` 失败 → `core.py` 竞争界面那一段（`_contend_event` 的去重键、`contend_state` 的局面），或 `data.transform_targets` 交回的四个方向变了。
+  - `PipelineContendTest` 失败 → `pipeline.py` 里 `contend_visible` 的设法（完整读的 `info`、静止画面沿用的那一条 `_contend_entry`）或 `_contend` 调记账的时机（排在三选一之后）。
+  - `OverlayContendTest` 失败 → `dispatch.py` 的 `on_contend`、`on_contend_idle`，或 `advice_card.py` 的 `contend_view`（用 `view(ev, live=False)` 画，名字不是按钮）。
+
 ## test_session_tape.py：记账的读数磁带回放——一盘真实对局的读数按顺序交给记账，每一步的结果和存下来的期望逐字相同
 
 - **测试观点**（按测试类分）：

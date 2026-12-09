@@ -398,9 +398,29 @@ class OverlayPromptTest(unittest.TestCase):
         self.assertEqual(w.scheme.granted_buttons_text(), ["交错双鲤"])
         button(w.granted_row, "交错双鲤").click()
         self.assertTrue(w.granted_row.isHidden())
-        self.session.set_map("异变图书馆")
+        self.session.set_map("森秋幻境")
         w.refresh()
         self.assertTrue(w.granted_row.isHidden())
+
+    def test_granted_chips_transform(self):
+        """异变图书馆：先只给未解的形态；记下它以后给它能转变成的四个；记下其中一个时原地换掉未解的形态，之后不再给。"""
+        w = self.window
+        self.session.set_map("异变图书馆")
+        w.refresh()
+        self.assertFalse(w.granted_row.isHidden())
+        self.assertEqual(w.scheme.granted_buttons_text(), ["未解的形态"])
+        button(w.granted_row, "未解的形态").click()
+        self.assertEqual(self.session.settings.owned, ["未解的形态"])
+        self.assertEqual(w.scheme.granted_buttons_text(), ["魔法扫帚", "小白鸟", "仪礼剑", "花型头饰"])
+        self.session.add_chip("标靶")
+        button(w.granted_row, "小白鸟").click()
+        self.assertEqual(self.session.settings.owned, ["小白鸟", "标靶"])  # 位置不变
+        game = self.session.game
+        self.assertNotIn("未解的形态", game.chip_sources)
+        self.assertNotIn("未解的形态", game.owned_sources)
+        self.assertTrue(w.granted_row.isHidden())
+        self.assertTrue(self.session.add_chip("仪礼剑"))  # 没有未解的形态可换时照常加在最后
+        self.assertEqual(self.session.settings.owned, ["小白鸟", "标靶", "仪礼剑"])
 
     def assert_quick_add(self, source: str | None) -> None:
         """标题栏的「补录筹码」和「已有筹码」卡片头的「＋ 补录筹码」：有来源时一行显示的标题栏出现前者，两个都突出（黄色），

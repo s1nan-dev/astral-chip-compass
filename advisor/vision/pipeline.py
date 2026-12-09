@@ -788,6 +788,11 @@ class FrameProcessor:
         # 读结算数据表出错时那一段等表属于第几局（WatchHints.games）：同一段等表里只报一次（_read_table）
         self._table_failed: int | None = None
         self._seen = None  # 这一帧的三选一读数（WatchHints.another_select 按它算；不是三选一时为 None）
+        # 这一帧是异变图书馆选转变方向的竞争界面（标题和三选一一样，chip_select.is_contend_screen；见 _read_select），每帧开头
+        # 清掉。悬浮窗的识别线程按热键的那一帧据此不报「不是三选一」
+        self.contend_visible = False
+        # 认定「不是三选一」时记下的那一条（_Unchanged 的 entry）是竞争界面上记的：画面没变、沿用那一条时，这一帧也还是竞争界面
+        self._contend_entry: tuple | None = None
         # 这一帧认三选一时，这次三选一刚出现、读得不完整，读左上角排到完整重读三张卡之后；或者这一帧要完整识别（筹码名那一条
         # 变了等）、读左上角挪到下一帧（_read_select 定，_select_reads 这一帧不读左上角）；每帧开头清掉
         self._top_waits = False
@@ -1036,6 +1041,9 @@ class FrameProcessor:
                 self._not_select.interrupt()
                 return seen
         if self._not_select.same(img, now, force):
+            # 沿用「不是三选一」的结论：记下那一条时认出的是竞争界面的，这一帧也还是
+            self.contend_visible = (self._contend_entry is not None
+                                    and self._not_select.matched is self._contend_entry)
             return None
         self._reread_at = None
         if top and not self._top_waits and not deferred:
@@ -1049,6 +1057,11 @@ class FrameProcessor:
             self._not_select.record(seen is not None, now)
         else:
             self._record_no_band(seen is not None, now)
+        # 竞争界面（完整读认出来的，见 chip_select.read_chip_select 的 info；快读遇到它一定退回完整读）：静止时记下了「不是
+        # 三选一」的那一条另外记着，之后沿用那一条的帧也算竞争界面
+        self.contend_visible = seen is None and bool(info.get("contend"))
+        if self.contend_visible and self._not_select.matched is not None:
+            self._contend_entry = self._not_select.matched
         changed = None if seen is None else self._covered(cache, seen, img.shape[:2])
         if changed is not None:
             seen = self._covered_frame(img, cache, seen, changed)
@@ -1344,7 +1357,7 @@ class FrameProcessor:
         """
         events: list[Event] = []
         self.errors = []
-        self.select_failed = self.select_hidden = False
+        self.select_failed = self.select_hidden = self.contend_visible = False
         self.pending = self._top_waits = False
         self._last_hints, self.hints, self._seen = self.hints, None, None
         self.last_frame = img  # 「导出诊断」存的原图（客户区整幅，未去黑边）
@@ -1404,6 +1417,8 @@ class FrameProcessor:
                 if seen is not None:
                     self._note_unread(self.last_frame)  # 自己接住出错，不报识别出错（见 _note_unread）
                     self._note_picked(self.last_frame)  # 同上
+            # 选转变方向的竞争界面：排在三选一之后交给记账（三选一这一帧按关掉结算的，先收起再显示这一块）
+            self._safe("contend", self._contend, events)
             self._deliver_watch(events, after)
             if seen is not None:
                 self._deliver_watch(events, self._watch_later())
@@ -1433,6 +1448,17 @@ class FrameProcessor:
         finally:
             self._safe("note", self._finish, events)
         return events
+
+    def _contend(self, events: list[Event]) -> None:
+        """异变图书馆选「未解的形态」转变方向的竞争界面（_read_select 认出，contend_visible）：这一帧是它时交给记账
+        （Session.on_contend：按当前局面给四个方向的推荐，同一个局面只给一次）；记账那边它还显示着、这一帧没看到时也告诉记账
+        （Session.on_contend_gone：连着几帧看不到才算关掉）。看没看见按这一帧手上的提示（WatchHints.contend，一般是前面调完
+        记账时顺手取的），都不是时不调记账。
+        竞争界面不碰三选一：这一帧照旧按「不是三选一」交给 on_frame，三选一的次数、记录都不动。"""
+        if self.contend_visible:
+            self._call(events, self.session.on_contend)
+        elif self._hint().contend:
+            self._call(events, self.session.on_contend_gone)
 
     def _select_reads(self, frame: Frame, seen, now: float, events: list[Event], was_visible: bool) -> None:
         """三选一的帧在交给 Session 之前读的几项。三选一界面上也看得到左上角的轮次、进度条，左下角的立绘和

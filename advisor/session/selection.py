@@ -284,6 +284,12 @@ class SelectTracker:
     # ------------------------------------------------------------ 对外（经 Session 调用）
 
     @property
+    def visible(self) -> bool:
+        """三选一界面显示着（出现以后还没按关掉处理，GONE_FRAMES）：选转变方向的竞争界面等它关掉了才给推荐（Session.on_contend），
+        悬浮窗先收到三选一关掉、再收到竞争界面的推荐。"""
+        return self._visible
+
+    @property
     def holding(self) -> bool:
         """正在等候选筹码读全（三选一刚出现时有筹码没读出来、刷新动画的中间帧、只读到共同部分的筹码名，见 hold_frame）。
         悬浮窗在这期间接着截图（手动模式不跟随三选一时也是），最多 HOLD_MAX_S。"""

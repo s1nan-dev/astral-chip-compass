@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 from collections import Counter
+from datetime import datetime, timedelta
 from unittest import mock
 
 from PySide6.QtCore import QEvent, QPoint, QRect
@@ -24,8 +25,10 @@ from tests.support.widgets import dispose, settle
 MIN_CONTRAST = 4.5  # 正文的字和后面的底色至少差这么多（WCAG 的对比度，正文字号看得清的下限）
 
 DB = load_db()
+# 记录的时刻取昨天：窗口里「最近 30 天」按现在的时刻算，写死日期过一个月就落到 30 天以外
+RECENT = (datetime.now() - timedelta(days=1)).isoformat(timespec="seconds")
 RECORDS = [
-    {"t": "offer", "offer_id": "o1", "game": "g1", "time": "2026-11-01T10:00:00",
+    {"t": "offer", "offer_id": "o1", "game": "g1", "time": RECENT,
      "state": {"hero": "梅加斯"}, "advice": {"best": "电流剑"}},
     {"t": "pick", "offer_id": "o1", "chosen": "电流剑"},
 ]
@@ -221,7 +224,7 @@ class StatsWindowTest(unittest.TestCase):
         hero = next(h for h in DB.heroes.values() if h.id and h.hant and h.hant != h.name)
         chip = next(c for c in DB.chips.values() if c.hant and c.hant != c.name and not c.granted)
         hant_records = [
-            {"t": "offer", "offer_id": "o1", "game": "g1", "time": "2026-11-01T10:00:00",
+            {"t": "offer", "offer_id": "o1", "game": "g1", "time": RECENT,
              "state": {"hero": hero.name}, "advice": {"best": chip.name}},
             {"t": "pick", "offer_id": "o1", "chosen": chip.name},
         ]

@@ -1014,7 +1014,8 @@ class UploadFlowTest(unittest.TestCase):
                 headers = self.cloud.objects[key][1]
                 self.assertEqual((headers.get("content-type"), headers.get("cache-control")),
                                  ("image/png", "public, max-age=31536000, immutable"))
-        self.assertIn(f"第 2/{len(upload_r2.STEPS)} 步：传备用地址上的识别图片", out)
+        self.assertIn(f"第 {upload_r2.ASSET_STEP}/{len(upload_r2.STEPS)} 步：传识别图片（2 张：wiki 上没有的 2 张、"
+                      "wiki 被拦时用的副本 0 张", out)
         self.assertIn(f"第 3/{len(upload_r2.STEPS)} 步：传 releases/ACC-1.0.1.zip", out)
         # 摘要里图片按清单的 SHA-1 写
         self.assertIn(f"SHA-1 {first['sha1']}", out)
@@ -1062,35 +1063,95 @@ class UploadFlowTest(unittest.TestCase):
         self.assertIn("已经传上去的：" + "、".join(keys), err)
 
     def test_image_dry_run_lists_without_r2(self):
-        """--dry-run：核对、列出图片（键、大小），不连 R2；加 --assets-only 时连 GitHub 也不问。"""
+        """--dry-run：核对、列出图片（键、大小），wiki 上没有的和 wiki 被拦时用的副本分开列，不连 R2；加 --assets-only 时
+        连 GitHub 也不问。"""
         entry = self.image()
         write_manifest(self.manifest, [entry])
         code, out, err = self.upload("--assets-only", "--dry-run", notes=False, zip_arg=False)
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(self.cloud.log, [])
-        self.assertIn("要传的图片：", out)
+        self.assertIn("wiki 上没有的图片（1 张）：", out)
         self.assertIn(self.key_of(entry), out)
         self.assertIn("试运行结束：R2 上什么都没动", out)
 
     def test_release_dry_run_lists_images(self):
-        """整套流程的 --dry-run：概览里说有几张图片，要做的事的第 2 项列出图片的键和大小；只问 GitHub，不连 R2。"""
+        """整套流程的 --dry-run：概览里把 wiki 上没有的、wiki 被拦时用的副本分开说；要做的事的第 2 项列出图片的键和大小；
+        只问 GitHub，不连 R2。"""
         entry = self.image()
         write_manifest(self.manifest, [entry])
         code, out, err = self.upload("--dry-run")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(self.cloud.log, [("GET", "/gh/latest")])
-        self.assertIn("  备用地址上的识别图片：1 张", out)
-        self.assertIn(f"  2. 传备用地址上的识别图片（1 张）：{self.key_of(entry)}（", out)
+        self.assertIn("  识别图片：wiki 上没有的 1 张（", out)
+        self.assertIn("wiki 被拦时用的副本 0 张（", out)
+        self.assertIn(f"  2. 传识别图片（1 张：wiki 上没有的 1 张、wiki 被拦时用的副本 0 张）：{self.key_of(entry)}（", out)
         self.assertIn("  3. 传 releases/ACC-1.0.1.zip", out)
         self.assertIn("试运行结束：R2 上什么都没动", out)
         self.assertEqual(self.cloud.objects, {})
 
+    def test_backup_copies_uploaded(self):
+        """清单里每项的 backup（wiki 被拦时用的副本）也传：键照 backup 的地址去掉公开地址，内容、大小、SHA-1 照 backup
+        写的（普通的项就是本地图片）；带 crop 的项传的是裁好的角色照（这一项本身是卡面，大小、SHA-1 和它不一样）。传完从
+        公开地址读回来核对。"""
+        plain = self.image()
+        normal = {"dir": plain["dir"], "file": plain["file"], "size": plain["size"], "sha1": plain["sha1"],
+                  "backup": {"url": plain["url"], "size": plain["size"], "sha1": plain["sha1"]}}
+        photo = self.image("UT_Hero_RolePhoto_117_04.png", folder="heroes")
+        cropped = {"dir": "heroes", "file": photo["file"], "crop": [1, 0, 0, 0, 1, 0],
+                   "size": 900_000, "sha1": hashlib.sha1(b"card").hexdigest(),  # 卡面
+                   "backup": {"url": photo["url"], "size": photo["size"], "sha1": photo["sha1"]}}  # 裁好的角色照
+        write_manifest(self.manifest, [normal, cropped])
+        keys = [plain["url"][len(self.cloud.url("/pub/")):], photo["url"][len(self.cloud.url("/pub/")):]]
+        code, out, err = self.upload("--assets-only", notes=False, zip_arg=False)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.cloud.log, [("PUT", f"/acc-update/{keys[0]}"), ("PUT", f"/acc-update/{keys[1]}"),
+                                          ("GET", f"/pub/{keys[0]}"), ("GET", f"/pub/{keys[1]}")])
+        self.assertEqual(self.cloud.problems, [])
+        self.assertEqual(self.cloud.objects[keys[0]][0], (self.images / "profiles" / plain["file"]).read_bytes())
+        self.assertEqual(self.cloud.objects[keys[0]][1].get("content-type"), "image/png")
+        self.assertEqual(self.cloud.objects[keys[1]][0], (self.images / "heroes" / photo["file"]).read_bytes())
+        self.assertIn("wiki 被拦时用的副本 2 张", out)
+        self.assertIn("全部完成", out.splitlines()[-1])
+
+    def test_backup_mismatch_stops_before_upload(self):
+        """backup 和本地最终图片对不上（大小、SHA-1、地址、不是对象）：退出码 1，一个请求都没发，说明写明是哪一张。"""
+        for label, backup in (("大小", {"size": 301}), ("SHA-1", {"sha1": "0" * 40}),
+                              ("地址", {"url": "https://example.com/assets/profiles/x/y.png"}),
+                              ("不是对象", "坏了")):
+            with self.subTest(label):
+                self.cloud.log.clear()
+                entry = dict(self.image())
+                entry.pop("mirror", None)  # 普通的项：照它的 backup 传
+                good = {"url": entry["url"], "size": entry["size"], "sha1": entry["sha1"]}
+                entry["backup"] = {**good, **backup} if isinstance(backup, dict) else backup
+                write_manifest(self.manifest, [entry])
+                code, out, err = self.upload("--assets-only", notes=False, zip_arg=False)
+                self.assertEqual((code, self.cloud.log), (1, []))
+                self.assertIn("备用地址上的识别图片和清单对不上，一张都没传", err)
+                self.assertIn("UT_Hero_ProfilePhoto_117_04.png", err)
+
+    def test_mixed_mirror_and_backup(self):
+        """同一张图是 mirror 项、又带 backup（内容一样）：只传一次，算 wiki 上没有的那一类。"""
+        mirror = self.image()
+        mirror["backup"] = {"url": mirror["url"], "size": mirror["size"], "sha1": mirror["sha1"]}
+        plain = self.image("UT_Hero_ProfilePhoto_117_05.png", data=os.urandom(420))
+        plain.pop("mirror")  # 普通的项：照 backup 传
+        plain["backup"] = {"url": self.cloud.url(f"/pub/assets/profiles/{plain['sha1']}/{plain['file']}"),
+                           "size": plain["size"], "sha1": plain["sha1"]}
+        write_manifest(self.manifest, [mirror, plain])
+        code, out, err = self.upload("--assets-only", notes=False, zip_arg=False)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.puts(), [f"/acc-update/{self.key_of(mirror)}",
+                                       f"/acc-update/{plain['url'][len(self.cloud.url('/pub/')):]}"])
+        self.assertIn("wiki 上没有的 1 张（", out)
+        self.assertIn("wiki 被拦时用的副本 1 张（", out)
+
     def test_no_mirror_images_in_manifest(self):
-        """清单里没有 mirror 为 true 的项：照原来的流程跑完，打一行「清单里没有放在备用地址上的图片」，不传图片。"""
+        """清单里没有 mirror 为 true、也没有 backup 的项：照原来的流程跑完，打一行「清单里没有要放到备用地址的」，不传图片。"""
         write_manifest(self.manifest, [{"dir": "chips", "file": "UT_RelicBase_Blue.png", "size": 1, "sha1": "0" * 40}])
         code, out, err = self.upload()
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("清单里没有放在备用地址上的图片", out)
+        self.assertIn("清单里没有要放到备用地址的", out)
         self.assertEqual(self.puts(), ["/acc-update/releases/ACC-1.0.1.zip", "/acc-update/releases/ACC-1.0.1.files.json",
                                        "/acc-update/ACC-latest.zip", "/acc-update/notes/1.0.1.txt",
                                        "/acc-update/latest.json"])

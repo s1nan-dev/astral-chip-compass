@@ -27,23 +27,27 @@ EV_PANEL_PROMPT, EV_PANEL_READ, EV_PANEL_TAB, EV_MAP_READ = "panel_prompt", "pan
 EV_SOURCE_SETTLED = "source_settled"
 EV_TABLE = "table"
 EV_UNADVISED = "unadvised"
+# 异变图书馆选「未解的形态」转变方向的竞争界面：显示着（四个方向的推荐）/ 关掉了。不是三选一，不在 CLOSED 里
+EV_CONTEND, EV_CONTEND_IDLE = "contend", "contend_idle"
 EVENT_KINDS = frozenset({
     EV_ADVICE, EV_UNREADABLE, EV_REFRESHING, EV_HERO_NEEDED, EV_PICKED, EV_MISSED_PICK, EV_IDLE, EV_PICK_REVERTED,
     EV_NEWGAME, EV_GAME_OVER, EV_STATUS, EV_UNRECORDED_GAIN, EV_PANEL_PROMPT, EV_PANEL_READ, EV_PANEL_TAB, EV_MAP_READ,
-    EV_SOURCE_SETTLED, EV_TABLE, EV_UNADVISED,
+    EV_SOURCE_SETTLED, EV_TABLE, EV_UNADVISED, EV_CONTEND, EV_CONTEND_IDLE,
 })
 CLOSED = {EV_IDLE, EV_PICKED, EV_MISSED_PICK}  # 三选一界面关掉时 Session 发的事件
 # 三选一显示期间的事件：按序号（Event.seq）只认最新的。界面线程按新方案、改正后的候选、选好的角色重算的推荐当场就处理，
 # 识别线程更早算好、排着队晚些才送到的就旧了，只记下、不显示（EventRouter.late、EventHandlers.late_event）。其余种类
-# （新的一局、提示类等）都照常处理；晚到的 newgame 处理完照后来的推荐重画（EventRouter.handle 的 restore）
-LIVE_KINDS = frozenset({EV_ADVICE, EV_UNREADABLE, EV_REFRESHING, EV_HERO_NEEDED, EV_IDLE, EV_PICKED, EV_MISSED_PICK})
+# （新的一局、提示类等）都照常处理；晚到的 newgame 处理完照后来的推荐重画（EventRouter.handle 的 restore）。
+# 竞争界面的两种同样占着推荐卡片，一样只认最新的
+LIVE_KINDS = frozenset({EV_ADVICE, EV_UNREADABLE, EV_REFRESHING, EV_HERO_NEEDED, EV_IDLE, EV_PICKED, EV_MISSED_PICK,
+                        EV_CONTEND, EV_CONTEND_IDLE})
 
 
 class LiveState:
     """三选一界面显示期间的状态：事件分派（dispatch.EventHandlers）处理识别事件时写，外壳和其余部件只读。
 
-    on：筹码三选一界面正显示着（推荐卡片显示推荐）；kind：显示的是哪一种（advice 推荐 / unreadable 候选筹码列表 / hero_needed
-    请选择角色 / refreshing 刚点了刷新）；seq：每出现一组新的候选筹码加一（「推荐」卡片按它自动展开）；bits：候选筹码那一行
+    on：筹码三选一界面（或选转变方向的竞争界面）正显示着（推荐卡片显示推荐）；kind：显示的是哪一种（advice 推荐 / unreadable
+    候选筹码列表 / hero_needed 请选择角色 / refreshing 刚点了刷新 / contend 竞争界面上四个转变方向的推荐）；seq：每出现一组新的候选筹码加一（「推荐」卡片按它自动展开）；bits：候选筹码那一行
     （候选筹码的说明、来源、按几星计算、剩余刷新次数，识别卡片的状态胶囊，不会被一次性提示挤掉）；hero_needed：三选一出现了但
     角色待识别（推荐暂停）；reverted_chip：同一组候选再次出现、撤销了刚记下的筹码（三选一界面还开着时提示）；owned_unknown：
     显示着的推荐不知道全部已有筹码（推荐事件的 owned_unknown，「推荐」卡片最上面提示，读到面板时收起）。recent 是界面

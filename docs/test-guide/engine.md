@@ -120,19 +120,20 @@
   - `AfterPickClassesTest.test_school_anticipation_follows` 失败 → 开套预判没有跟着「拿了以后」重新打分，或引擎总分/推荐度算法变了（去看 `advisor/engine/parts.py` 里 `origin == "school_build"` 的分项、`advisor/engine/advice.py` 的 `advise`）。
   - 断言里的数（配套概率 50%/44%、总分 8.30、推荐度 96%/<1%/1%/3%）是照当时资料算的，用的是内置分照旧计入（`[official] scale` 0.5）的资料库副本；有意改了资料或算法时，要把这些预期一起改。
 
-## test_income_progress.py：进度领先时攒钱筹码的收入折算
+## test_income_progress.py：进度领先时攒钱筹码的收入折算，以及按一局实际长度估之后还剩几轮、几次轮次奖励
 
-- **测试观点**：`IncomeProgressTest` 的 4 个用例。① 当前进度格领先于轮次时，收入折算的扣分按「整局的进度上限」当分母算（剩下的兑现次数更少，扣得更多，且不少于不领先时）；② 没读到当前格、或当前格等于轮次时，分子分母都按进度上限算，两种情形结果相同；③ 整句里「还剩几次轮次奖励」按进度条算，写的进度上限是读到的数；④ 同一组候选里，扣分变化后总分和首推对得上。
-- **检证对象**：`advisor/engine/parts.py` 的 `income_part`（收入折算那一项）；`advisor/engine/scorer.py` 的 `Scorer.parts` 和 `advise`；`advisor/data.py` 的 `map_info[...].progress_caps`；`advisor/engine/context.py` 的 `reward_rounds_left`。
-- **什么时候要跑**：改了 `advisor/engine/parts.py` 的收入折算、`advisor/data.py` 的 `progress_caps`（地图进度上限资料），或 `data/rules.toml` 的 `[income]` 以后。
+- **测试观点**：`IncomeProgressTest` 的 5 个用例。① 当前进度格领先于轮次时，收入折算的扣分按「整局的进度上限」当分母算（剩下的兑现次数更少，扣得更多，且不少于不领先时）；② 没读到当前格、或当前格等于轮次时，分子分母都按进度上限算，两种情形结果相同；③ 整句、短句按「之后约还有 N 次轮次奖励 / N 轮」写，一位小数、短句取整，一次都不剩时降档的说法是「不再兑现」；④ 同一组候选里，扣分变化后总分和首推对得上。`ReachEstimateTest` 的 5 个用例：`rewards_ahead` 和 `rounds_ahead` 的几个数（第 1 轮 3.05 次、9.11 轮，第 7 轮 1.125 次，第 9 轮 0.2857 次，第 10 轮 1.22 轮）；表以外的轮次按 `reach_tail` 连乘、总大于 0；进度上限不比当前轮次大时为 0；进度条读到的当前格比轮次靠前时剩下的次数、轮数变少。
+- **检证对象**：`advisor/engine/parts.py` 的 `income_part`（收入折算那一项）；`advisor/engine/context.py` 的 `reach_rate`、`rounds_ahead`、`rewards_ahead`（`data/rules.toml [picks] reach`、`reach_tail`）；`advisor/engine/scorer.py` 的 `Scorer.parts` 和 `advise`；`advisor/data.py` 的 `map_info[...].progress_caps`。
+- **什么时候要跑**：改了 `advisor/engine/parts.py` 的收入折算、`data/rules.toml` 的 `[income]` 或 `[picks]` 的 `reach`、`reach_tail`，或 `advisor/data.py` 的 `progress_caps`（地图进度上限资料）以后。
 - **怎么单独跑**：`python -B tools/run_tests.py --only test_income_progress`（上次约 0.1 秒）。
 - **需要什么**：没有特别要求。
 - **输出怎么看**：同总则。
 - **出错时一般是哪里不对**：
-  - `test_leading_progress_deducts_more` 失败 → 进度领先时的分数没按整局进度上限算（去看 `advisor/engine/parts.py` 的 `income_part`、`advisor/engine/context.py` 的 `reward_rounds_left`）。
+  - `test_leading_progress_deducts_more` 失败 → 进度领先时的分数没按整局进度上限算（去看 `advisor/engine/parts.py` 的 `income_part`、`advisor/engine/context.py` 的 `rewards_ahead`）。
   - `test_not_leading_unchanged` 失败 → 没读到当前格或当前格等于轮次时的结果变了。
-  - `test_reason_counts_by_progress` 失败 → 整句里的剩余次数或进度上限文字变了。
-  - `test_advice_follows` 失败 → 总分或首推变了；断言里的数（−54/−24/−39、总分 20.93）是照当时资料算的，有意改资料或算法时要把预期一起改。
+  - `test_reason_counts_by_progress` / `test_wording_follows_estimate` 失败 → 整句、短句、降档的说法或位数变了（`parts.INCOME_REWARDS_NOTE`、`INCOME_ROUNDS_NOTE`、`_income` 末尾的短句）。
+  - `ReachEstimateTest` 失败 → `[picks] reach`、`reach_tail` 的数值或 `reach_rate` / `rounds_ahead` / `rewards_ahead` 的算法变了；先按表手算核对。
+  - `test_advice_follows` 失败 → 总分或首推变了；断言里的数（−86.03/−24.74/−41.18、总分 20.26）是照当时资料算的，有意改资料或算法时要把预期一起改。
 
 ## test_need_useless_school.py：队友刚需排第二的前提「不会把自己锁进对自己没用的流派」
 
@@ -183,7 +184,7 @@
 
 - **测试观点**（按测试类）：
   - `ClockTest`：`today()` 认得合法的 `ACC_TODAY`（严格的 `YYYY-MM-DD`），忽略不合法的写法（日期不存在如 `2026-02-30`、别的格式如 `2026/10/14`、前后带空格、`20010203`、周日期写法等），没设时退回系统日期。
-  - `PinDateTest`：钉死的日期真的生效——限时地图「异变图书馆」的结束日期是 2026-10-14，10-14 在役、10-15 不在役；取「今天」的三处（地图是否在役、已结束的地图集合、复制默认推荐记的日期）都按它走。
+  - `PinDateTest`：钉死的日期真的生效——限时地图「异变图书馆」的结束日期是 2027-01-11，01-11 在役、01-12 不在役；取「今天」的三处（地图是否在役、已结束的地图集合、复制默认推荐记的日期）都按它走。
   - `HashSeedTest`：同分筹码按名字排先后；两个哈希种子各起一个进程跑同一批局面，三个候选的总分要逐字相同。
 - **检证对象**：`advisor/clock.py` 的 `today()`（`ENV` = `ACC_TODAY`）；`advisor/data.py` 的 `load_db` 与 `MapInfo.active_maps`；`advisor/vision/hud.py` 的 `retired_maps`；`advisor/schemes.py` 的 `scheme_from_default`（复制默认推荐记的日期）；`advisor/pool.py` 的 `_cdf_steps`（同分筹码的排序）。局面经 `tests/test_engine_sanity.py` 的 `corpus` 生成。
 - **什么时候要跑**：改 `advisor/clock.py`；改 `advisor/data.py` 里取日期的部分、`advisor/vision/hud.py` 的 `retired_maps`、`advisor/schemes.py` 的 `scheme_from_default`；改 `advisor/pool.py` 的 `_cdf_steps` 或任何影响同分筹码先后、累加顺序的地方；改 `data/maps.json` 里限时地图的起止日期（钉死的日期是照它写的）；改 `tests/test_engine_sanity.py` 的 `corpus`。
@@ -192,7 +193,7 @@
 - **输出怎么看**：同总则，另有：没有跳过用例，也不写临时文件；`HashSeedTest` 的子进程失败时，断言里会带它最后 2000 字的报错原文；它还会核对输出行数不少于 40 行，是防止批次空跑（局面太少这条测试就失去意义）。
 - **出错时一般是哪里不对**：
   - `ClockTest.test_accepts_valid_env` / `test_ignores_invalid_env` / `test_unset_falls_back_to_system_date` 失败 → `advisor/clock.py` 的 `today()` 改了接受或拒绝的格式（它只该认严格的 `YYYY-MM-DD`）。
-  - `PinDateTest.test_map_active_follows_pinned_date` 失败 → 限时地图的上下线判定或 `data/maps.json` 里的日期改了；日期是有意改的，这里的 2026-10-14 / 2026-10-15 要一起改。
+  - `PinDateTest.test_map_active_follows_pinned_date` 失败 → 限时地图的上下线判定或 `data/maps.json` 里的日期改了；日期是有意改的，这里的 2027-01-11 / 2027-01-12 要一起改。
   - `PinDateTest.test_retired_maps_follow_pinned_date` 失败 → `advisor/vision/hud.py` 的 `retired_maps` 没跟着「现役地图」走。
   - `PinDateTest.test_copied_date_follows_pinned_date` 失败 → `advisor/schemes.py` 的 `scheme_from_default` 记的日期不是「今天」，或显式传入的日期没有优先。
   - `HashSeedTest.test_totals_identical_across_hash_seeds` 失败 → 引擎里又出现了依赖集合遍历顺序的地方（总分由累加得出），去看 `advisor/pool.py` 的 `_cdf_steps` 和打分里遍历集合的代码；两个种子的输出对不上时先看哪一行候选的总分不同。

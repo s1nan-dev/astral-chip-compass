@@ -408,6 +408,24 @@ class CheckDataTest(unittest.TestCase):
         self.assertTrue(any(p.startswith("heroes.json：角色「邦妮」的 aliases 缺「新称号」") for p in found), found)
         self.assertEqual(len(found), 2, found)
 
+    def test_hero_max(self):
+        # 满级属性（max）：非负整数，攻、防、生命不小于 0 星；移速是加成值，不跟 0 星比
+        def change(data):
+            self.hero(data, "凛")["max"] = {"atk": 2, "def": 2}
+            self.hero(data, "邦妮")["max"] = {"atk": 4, "def": 2, "hp": 11, "move": 1, "spd": 1}
+            self.hero(data, "阿兰娜")["max"] = {"atk": 0, "def": 1, "hp": 11, "move": 2}
+            self.hero(data, "小町")["max"] = {"atk": 3, "def": -1, "hp": 11.5, "move": 1}
+        found = self.problems(self.copy_data({"heroes.json": self.edit_json(change)}))
+        self.assertIn("heroes.json：角色「凛」的满级属性（max）缺「hp」「move」：atk、def、hp、move 四项都要写，请补齐。", found)
+        self.assertIn("heroes.json：角色「邦妮」的满级属性（max）应只写 atk、def、hp、move 四项，多了「spd」，请删掉。", found)
+        self.assertIn("heroes.json：角色「阿兰娜」的满级属性 max 的 atk 是 0，比 0 星的 atk（1）还小：等级奖励只会往上加，"
+                      "请照游戏资料改。", found)
+        self.assertIn("heroes.json：角色「小町」的满级属性 max 的 def 应为非负整数，现为 -1。", found)
+        self.assertIn("heroes.json：角色「小町」的满级属性 max 的 hp 应为非负整数，现为 11.5。", found)
+        found = self.problems(self.copy_data({"heroes.json": self.edit_json(
+            lambda data: self.hero(data, "凛").update(max="6/1/12"))}))
+        self.assertIn("heroes.json：角色「凛」的满级属性（max）应是一个表（atk、def、hp、move 四项），现为 \"6/1/12\"。", found)
+
     def test_hero_groups(self):
         # group 决定三处角色下拉框的先后和审查清单的分节：现在这份数据里六类都在、没有别的；写错时照常载入，这里报出来
         groups = {h["group"] for h in check_data.heroes_list(self.data)}
@@ -1106,8 +1124,8 @@ class CheckDataTest(unittest.TestCase):
         self.assertEqual(maps_path.read_bytes(), maps_raw)
         self.assertEqual(chips_path.read_bytes(), chips_raw)
         # 键写在嵌套的表里（某张地图的某一项写了两次）时写明是哪张地图的
-        maps_path.write_bytes(text.replace('  "until": "2026-10-14",\r\n',
-                                           '  "until": "2026-10-14",\r\n  "until": "2026-10-20",\r\n', 1).encode("utf-8"))
+        maps_path.write_bytes(text.replace('  "until": "2027-01-11",\r\n',
+                                           '  "until": "2027-01-11",\r\n  "until": "2027-01-20",\r\n', 1).encode("utf-8"))
         self.assertEqual(check_data.format_files(folder)[-1],
                          "没有重排 maps.json：「异变图书馆」里的「until」写了不止一次，重排只会留下最后一份，请先删掉多余的那一份。")
 

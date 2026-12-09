@@ -13,6 +13,7 @@
   "atk": 1,
   "def": 2,
   "hp": 10,
+  "max": {"atk": 2, "def": 3, "hp": 12, "move": 1},
   "potential": true
  },
  {
@@ -29,6 +30,7 @@
   "atk": 1,
   "def": 2,
   "hp": 10,
+  "max": {"atk": 2, "def": 3, "hp": 12, "move": 1},
   "potential": true
  },
  {
@@ -45,6 +47,7 @@
   "atk": 1,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 5, "def": 1, "hp": 11, "move": 2},
   "potential": true
  },
  {
@@ -61,6 +64,7 @@
   "atk": 1,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 3, "def": 2, "hp": 11, "move": 1},
   "potential": true
  },
  {
@@ -77,6 +81,7 @@
   "atk": 2,
   "def": 2,
   "hp": 9,
+  "max": {"atk": 6, "def": 2, "hp": 11, "move": 2},
   "potential": true
  },
  {
@@ -93,6 +98,7 @@
   "atk": 2,
   "def": 1,
   "hp": 10,
+  "max": {"atk": 6, "def": 1, "hp": 12, "move": 3},
   "potential": true
  },
  {
@@ -109,6 +115,7 @@
   "atk": 2,
   "def": 1,
   "hp": 8,
+  "max": {"atk": 3, "def": 2, "hp": 10, "move": 1},
   "potential": true
  },
  {
@@ -125,6 +132,7 @@
   "atk": 1,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 2, "def": 2, "hp": 11, "move": 1},
   "potential": true
  },
  {
@@ -141,6 +149,7 @@
   "atk": 1,
   "def": 2,
   "hp": 10,
+  "max": {"atk": 5, "def": 2, "hp": 12, "move": 2},
   "potential": true
  },
  {
@@ -157,6 +166,7 @@
   "atk": 1,
   "def": 0,
   "hp": 14,
+  "max": {"atk": 2, "def": 2, "hp": 17, "move": 2},
   "potential": true
  },
  {
@@ -173,6 +183,7 @@
   "atk": 2,
   "def": 1,
   "hp": 10,
+  "max": {"atk": 6, "def": 1, "hp": 12, "move": 2},
   "potential": false
  },
  {
@@ -189,6 +200,7 @@
   "atk": 2,
   "def": 2,
   "hp": 9,
+  "max": {"atk": 3, "def": 4, "hp": 11, "move": 1},
   "potential": true
  },
  {
@@ -205,6 +217,7 @@
   "atk": 1,
   "def": 0,
   "hp": 10,
+  "max": {"atk": 3, "def": 2, "hp": 12, "move": 2},
   "potential": true
  },
  {
@@ -221,6 +234,7 @@
   "atk": 1,
   "def": 1,
   "hp": 10,
+  "max": {"atk": 2, "def": 2, "hp": 12, "move": 1},
   "potential": true
  },
  {
@@ -237,6 +251,7 @@
   "atk": 0,
   "def": 2,
   "hp": 9,
+  "max": {"atk": 4, "def": 2, "hp": 11, "move": 2},
   "potential": true
  },
  {
@@ -253,6 +268,7 @@
   "atk": 1,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 3, "def": 2, "hp": 11, "move": 1},
   "potential": false
  },
  {
@@ -269,6 +285,7 @@
   "atk": 1,
   "def": 0,
   "hp": 9,
+  "max": {"atk": 5, "def": 0, "hp": 11, "move": 3},
   "potential": true
  },
  {
@@ -285,6 +302,7 @@
   "atk": 1,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 3, "def": 2, "hp": 11, "move": 1},
   "potential": false
  },
  {
@@ -301,6 +319,7 @@
   "atk": 1,
   "def": 2,
   "hp": 9,
+  "max": {"atk": 5, "def": 2, "hp": 11, "move": 2},
   "potential": true
  },
  {
@@ -317,6 +336,7 @@
   "atk": 1,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 6, "def": 1, "hp": 11, "move": 1},
   "potential": true
  },
  {
@@ -333,6 +353,7 @@
   "atk": 1,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 2, "def": 2, "hp": 11, "move": 1},
   "potential": false
  },
  {
@@ -349,6 +370,7 @@
   "atk": 0,
   "def": 2,
   "hp": 9,
+  "max": {"atk": 1, "def": 4, "hp": 11, "move": 1},
   "potential": true
  },
  {
@@ -365,6 +387,7 @@
   "atk": 1,
   "def": 1,
   "hp": 10,
+  "max": {"atk": 2, "def": 3, "hp": 12, "move": 1},
   "potential": false
  },
  {
@@ -381,6 +404,7 @@
   "atk": 2,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 4, "def": 2, "hp": 11, "move": 1},
   "potential": false
  },
  {
@@ -397,6 +421,7 @@
   "atk": 1,
   "def": 1,
   "hp": 11,
+  "max": {"atk": 5, "def": 1, "hp": 13, "move": 2},
   "potential": false
  },
  {
@@ -413,6 +438,7 @@
   "atk": 2,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 4, "def": 2, "hp": 11, "move": 1},
   "potential": false
  },
  {
@@ -429,6 +455,7 @@
   "atk": 2,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 4, "def": 2, "hp": 11, "move": 1},
   "potential": false
  },
  {
@@ -445,6 +472,7 @@
   "atk": 2,
   "def": 2,
   "hp": 10,
+  "max": {"atk": 5, "def": 3, "hp": 12, "move": 2},
   "potential": false
  },
  {
@@ -461,6 +489,7 @@
   "atk": 0,
   "def": 2,
   "hp": 9,
+  "max": {"atk": 1, "def": 4, "hp": 11, "move": 1},
   "potential": false
  },
  {
@@ -478,6 +507,7 @@
   "atk": 0,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 1, "def": 2, "hp": 11, "move": 1},
   "potential": true
  },
  {
@@ -495,6 +525,7 @@
   "atk": 1,
   "def": 4,
   "hp": 9,
+  "max": {"atk": 5, "def": 4, "hp": 11, "move": 2},
   "potential": true
  },
  {
@@ -512,6 +543,7 @@
   "atk": 1,
   "def": 1,
   "hp": 10,
+  "max": {"atk": 2, "def": 2, "hp": 12, "move": 1},
   "potential": false
  },
  {
@@ -529,6 +561,7 @@
   "atk": 1,
   "def": 0,
   "hp": 8,
+  "max": {"atk": 2, "def": 2, "hp": 10, "move": 1},
   "potential": false
  },
  {
@@ -545,6 +578,7 @@
   "atk": 1,
   "def": 2,
   "hp": 9,
+  "max": {"atk": 2, "def": 3, "hp": 11, "move": 1},
   "potential": false
  },
  {
@@ -561,6 +595,7 @@
   "atk": 2,
   "def": 1,
   "hp": 10,
+  "max": {"atk": 4, "def": 2, "hp": 12, "move": 1},
   "potential": false
  },
  {
@@ -577,6 +612,41 @@
   "atk": 1,
   "def": 1,
   "hp": 9,
+  "max": {"atk": 3, "def": 2, "hp": 11, "move": 1},
+  "potential": false
+ },
+ {
+  "id": 307,
+  "name": "二阶堂希罗",
+  "en": "Hiro",
+  "hant": "二階堂希羅",
+  "weights": {"攻击": 100, "卡牌": 15, "辅助": 15, "生存": 15},
+  "full_name": "二阶堂希罗",
+  "title": "希罗",
+  "hant_title": "希羅",
+  "aliases": ["二阶堂希罗", "希罗", "Hiro"],
+  "group": "物理主C",
+  "atk": 1,
+  "def": 0,
+  "hp": 7,
+  "max": {"atk": 6, "def": 1, "hp": 7, "move": 2},
+  "potential": false
+ },
+ {
+  "id": 308,
+  "name": "樱羽艾玛",
+  "en": "Ema",
+  "hant": "櫻羽艾瑪",
+  "weights": {"攻击": 60, "卡牌": 60, "辅助": 15, "生存": 15},
+  "full_name": "樱羽艾玛",
+  "title": "艾玛",
+  "hant_title": "艾瑪",
+  "aliases": ["樱羽艾玛", "艾玛", "Ema"],
+  "group": "功能辅",
+  "atk": 1,
+  "def": 1,
+  "hp": 9,
+  "max": {"atk": 3, "def": 2, "hp": 11, "move": 1},
   "potential": false
  }
 ]

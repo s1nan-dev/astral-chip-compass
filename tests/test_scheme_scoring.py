@@ -535,10 +535,10 @@ class RerollRuleTest(Base):
 
     def test_3_unmarked_needs_worth(self):
         # 排在最前的是未标记时，刷出排在它前面的过半还不够，扣掉刷新代价以后的期望（按方案的分值）也要高于它的总分。
-        # 阿兰娜 0 星第 2 轮、只剩 1 次刷新（之后约 6.7 次三选一）、一张都没标的方案：刷出排在安全气囊前面的约 71%
+        # 阿兰娜 0 星第 4 轮、只剩 1 次刷新、一张都没标的方案：刷出排在安全气囊前面的约 72%
         # （刷新后最左格按职业权重出、池按职业标签建），但用掉这次刷新的代价很高，不首推刷新；刷新那一行的结论是
         # 「预计不如」，悬停写明是因为刷新次数紧
-        st = State(hero="阿兰娜", star=0, round=2, map="魔法学院", rerolls=1)
+        st = State(hero="阿兰娜", star=0, round=4, map="魔法学院", rerolls=1)
         offer = ["安全气囊", "书签", "夹心饼干-一般"]
         empty = Plan(name="空方案", hero="阿兰娜", tiers=())
         adv = advise(self.db, st, offer, scheme=empty)
@@ -554,7 +554,7 @@ class RerollRuleTest(Base):
         self.assertGreater(adv.reroll.value, adv.evals[1].total)
         self.assertEqual(adv.ranking.order.index(REROLL_SLOT), 2)
         texts = self.reroll_texts(adv, st)
-        self.assertEqual(texts[:2], ["预计不如安全气囊", "71% 概率刷出排在安全气囊前面的筹码"])
+        self.assertEqual(texts[:2], ["预计不如安全气囊", "72% 概率刷出排在安全气囊前面的筹码"])
         from advisor.ui import text as ui_text
         tip = ui_text.scheme_reroll_pills(adv, st.rerolls)[0].tip
         self.assertIn("刷新次数紧", tip)
@@ -564,7 +564,7 @@ class RerollRuleTest(Base):
         v = self.view(adv)
         self.assertEqual((adv.evals[v.compare].chip.name, v.verdict, adv.best), ("可口糖果", VERDICT_WORSE, "可口糖果"))
         self.assertLess(v.p_before, 0.5)
-        self.assertEqual(self.reroll_texts(adv, st)[:2], ["39% 概率刷出排在可口糖果前面的筹码", "消耗 1 次刷新"])
+        self.assertEqual(self.reroll_texts(adv, st)[:2], ["37% 概率刷出排在可口糖果前面的筹码", "消耗 1 次刷新"])
         tip = ui_text.scheme_reroll_pills(adv, st.rerolls)[0].tip
         self.assertIn("排在「可口糖果」前面的筹码", tip)
         self.assertNotIn("刷新次数紧", tip)
@@ -1747,11 +1747,11 @@ class DemotionTest(Base):
 
     def test_example(self):
         sch = plan(*self.PARU, hero="帕露南")
-        # 3 星第 12 轮：ATM机（推荐 1）收入折算扣掉 80%，当可选排在两张可选后面，不再是首推
+        # 3 星第 12 轮：ATM机（推荐 1）收入折算扣掉 98.6%，当可选排在两张可选后面，不再是首推
         adv = advise(self.db, self.state(3, 12), self.OFFER, scheme=sch)
         d = adv.ranking.demotions[0]
-        self.assertEqual((d.tier, d.brief), ("second", "星光只剩 1 次兑现"))
-        self.assertAlmostEqual(d.cut, 0.8, places=6)
+        self.assertEqual((d.tier, d.brief), ("second", "星光不再兑现"))
+        self.assertAlmostEqual(d.cut, 0.9857, places=4)
         self.assertEqual([n for n in self.order_names(adv) if n != REROLL], ["摩托头盔-高级", "速度轮滑-高级", "ATM机"])
         self.assertNotEqual(adv.best, "ATM机")
         self.assertEqual(place_text(self.place_of(adv, "ATM机")), "推荐 1")  # 位次照写原来的档
@@ -1760,67 +1760,92 @@ class DemotionTest(Base):
         income = next(p for p in atm.parts if p.label == "收入折算")
         base = sum(p.score for p in atm.parts if p.score > 0 and p.label != "成长分")
         self.assertAlmostEqual(d.cut, -income.score / base, places=9)
-        # 卡片：橙色「星光只剩 1 次兑现，按低一档排」，收入折算那一项不再另做标签
+        # 卡片：橙色「星光不再兑现，按低一档排」，收入折算那一项不再另做标签
         from advisor.ui import text as ui_text
         view = next(v for v in ui_text.option_views(adv) if v.name == "ATM机")
         texts = [(p.text, p.tone) for p in view.pills]
-        self.assertIn(("星光只剩 1 次兑现，按低一档排", ui_text.MINUS), texts)
-        self.assertFalse(any(p.text.startswith("星光剩余") for p in view.pills))
-        tip = next(p.tip for p in view.pills if p.text.startswith("星光只剩"))
+        self.assertIn(("星光不再兑现，按低一档排", ui_text.MINUS), texts)
+        self.assertFalse(any(p.text.startswith("星光约剩") for p in view.pills))
+        tip = next(p.tip for p in view.pills if p.text.startswith("星光不再兑现"))
         self.assertTrue(tip.endswith("只按剩下的兑现次数算，收入部分的价值也已打折一半以上，按低一档排：当作可选，"
                                      "排在可选的候选后面（位次照写「推荐 1」）。"), tip)
-        # 2 星第 8 轮扣得少：照旧排第一、首推
-        adv = advise(self.db, self.state(2, 8), self.OFFER, scheme=sch)
+        # 2 星第 5 轮只按剩下的兑现次数扣 31.8%：照旧排第一、首推
+        adv = advise(self.db, self.state(2, 5), self.OFFER, scheme=sch)
         self.assertIsNone(adv.ranking.demotions[0])
         self.assertEqual(adv.best, "ATM机")
 
-    def bonnie(self, star, rnd, chip="ATM机", **kw):
+    def bonnie(self, star, rnd, chip="ATM机", db=None, **kw):
         """非经济型角色（邦妮）、方案里 chip 标推荐 1，候选 chip / 速度轮滑-高级 / 摩托头盔-高级（两张可选）。"""
         sch = plan((chip, "first"), ("速度轮滑-高级", "second"), ("摩托头盔-高级", "second"), hero="邦妮")
         st = State(**{**dict(hero="邦妮", star=star, round=rnd, map="魔法学院",
                              owned=("银行卡-余额多", "夹心饼干-一般"), rerolls=3), **kw})
-        return advise(self.db, st, [chip, "速度轮滑-高级", "摩托头盔-高级"], scheme=sch)
+        return advise(db or self.db, st, [chip, "速度轮滑-高级", "摩托头盔-高级"], scheme=sch)
 
     def test_max_star_not_counted(self):
-        # 非经济型角色第 7 轮刚满 3 星、还有 3 次兑现：收入折算连同满 3 星的减半共扣 70%，只按剩下的兑现次数算扣 40%，不降
+        # 非经济型角色第 5 轮刚满 3 星、之后约还有 2.1 次兑现：收入折算连同满 3 星的减半共扣 65.9%，只按剩下的兑现次数
+        # 算扣 31.8%，不降——算进去就降、不算进去不降，这一层确实没进降档的判断
         from advisor.engine.parts import income_cut
-        adv = self.bonnie(3, 7)
+        adv = self.bonnie(3, 5)
         atm = adv.evals[0]
-        found = income_cut(Scorer(self.db, adv.state, scheme=adv.scheme), atm.chip, atm.parts, 7,
+        found = income_cut(Scorer(self.db, adv.state, scheme=adv.scheme), atm.chip, atm.parts, 5,
                            frozenset(adv.state.owned))
-        self.assertAlmostEqual(found.cut, 0.7, places=9)
-        self.assertAlmostEqual(found.left_cut, 0.4, places=9)
+        self.assertAlmostEqual(found.cut, 0.658884, places=6)
+        self.assertAlmostEqual(found.left_cut, 0.317768, places=6)
         self.assertIsNone(adv.ranking.demotions[0])
         self.assertEqual(adv.best, "ATM机")
         self.assertIn("已达到 3 星，星币不再用于升星", found.part.reason)  # 减半照旧算进分里
-        # 进度上限 16（魔法学院）：第 8 轮还有 3 次兑现，不降；第 9 轮只剩 2 次兑现（扣 60%）就降（使用说明里的例子）
-        self.assertIsNone(self.bonnie(3, 8).ranking.demotions[0])
-        nine = self.bonnie(3, 9).ranking.demotions[0]
-        self.assertEqual((nine.tier, nine.brief), ("second", "星光只剩 2 次兑现"))
-        self.assertAlmostEqual(nine.cut, 0.6, places=9)
-        # 第 12 轮只剩 1 次兑现：照样降
-        late = self.bonnie(3, 12)
-        self.assertEqual((late.ranking.demotions[0].tier, late.ranking.demotions[0].brief), ("second", "星光只剩 1 次兑现"))
-        self.assertAlmostEqual(late.ranking.demotions[0].cut, 0.8, places=9)
+        # 进度上限 16（魔法学院）：第 6 轮之后约剩 1.1 次兑现，只按剩下的兑现次数算也已过半（63.9%），降
+        six = self.bonnie(3, 6)
+        self.assertEqual((six.ranking.demotions[0].tier, six.ranking.demotions[0].brief), ("second", "星光只剩约 1 次兑现"))
+        self.assertAlmostEqual(six.ranking.demotions[0].cut, 0.638675, places=6)
+        self.assertEqual(six.best, "速度轮滑-高级")
+        # 第 9 轮之后约剩 0.3 次兑现：照样降
+        nine = self.bonnie(3, 9)
+        self.assertEqual((nine.ranking.demotions[0].tier, nine.ranking.demotions[0].brief), ("second", "星光不再兑现"))
+        self.assertAlmostEqual(nine.ranking.demotions[0].cut, 0.906323, places=6)
         # 轮次读不出：没有剩余兑现那一层，不降（收入折算照旧按满 3 星减半，扣 50%）
         unknown = self.bonnie(3, None)
         self.assertIsNone(unknown.ranking.demotions[0])
         self.assertEqual(unknown.best, "ATM机")
 
     def test_late_bank_card_not_counted(self):
-        # 晚拿的银行卡（[income] late，银行卡-余额多第 7 轮起）收入再减半也不算进降档的比例：第 7 轮还有 3 次兑现，不降
-        adv = self.bonnie(2, 7, chip="银行卡-余额多", owned=("夹心饼干-一般",))
+        # 晚拿的银行卡（[income] late）收入再减半不算进降档的比例。资料里银行卡-余额多第 7 轮起再减半，新算法下第 7 轮
+        # 只按剩下的兑现次数算也已过半（63.1%），分不清这两层：这里用一份把起点改成第 5 轮的副本——第 5 轮 left_cut 31.8%
+        # （不降），连同晚拿的减半是 65.9%（算进去就降），不降说明这一层没算进降档
+        rules = {k: dict(v) if isinstance(v, dict) else v for k, v in self.db.rules.items()}
+        rules["income"] = {**rules["income"], "late": {"银行卡-余额多": 5}}
+        db = dataclasses.replace(self.db, rules=rules)
+        adv = self.bonnie(2, 5, chip="银行卡-余额多", db=db, owned=("夹心饼干-一般",))
         card = adv.evals[0]
-        self.assertTrue(any(p.label == "收入折算" and "收入再减半" in p.reason for p in card.parts))
+        from advisor.engine.parts import income_cut
+        found = income_cut(Scorer(db, adv.state, scheme=adv.scheme), card.chip, card.parts, 5,
+                           frozenset(adv.state.owned))
+        self.assertTrue(any(p.label == "收入折算" and "第 5 轮起获得" in p.reason and "收入再减半" in p.reason
+                            for p in card.parts))
+        self.assertAlmostEqual(found.cut, 0.658884, places=6)
+        self.assertAlmostEqual(found.left_cut, 0.317768, places=6)
+        self.assertGreater(found.cut, found.left_cut)
         self.assertIsNone(adv.ranking.demotions[0])
 
     def test_line_exactly_half(self):
-        # 只按剩下的兑现次数正好扣一半（小猪存钱罐，进度上限 17、第 9 轮：星币收入还剩 8 轮 ÷ 16 轮）：降；第 8 轮不降
+        # 守「正好等于线也降、差一点就不降」。新算法的系数不是整数比，凑不出正好一半：把 [scheme] income_demote 临时设成
+        # 算出来的 left_cut（小猪存钱罐，进度上限 17、第 9 轮：81.1%）
+        from advisor.engine.parts import income_cut
         adv = self.bonnie(2, 9, chip="小猪存钱罐", progress_cap=17)
-        d = adv.ranking.demotions[0]
-        self.assertEqual((d.tier, d.brief), ("second", "收入只剩 8 轮"))
-        self.assertEqual(d.cut, 0.5)
-        self.assertIsNone(self.bonnie(2, 8, chip="小猪存钱罐", progress_cap=17).ranking.demotions[0])
+        found = income_cut(Scorer(self.db, adv.state, scheme=adv.scheme), adv.evals[0].chip, adv.evals[0].parts, 9,
+                           frozenset(adv.state.owned))
+
+        def demoted(line):
+            rules = {k: dict(v) if isinstance(v, dict) else v for k, v in self.db.rules.items()}
+            rules["scheme"] = {**rules["scheme"], "income_demote": line}
+            other = advise(dataclasses.replace(self.db, rules=rules), adv.state,
+                           ["小猪存钱罐", "速度轮滑-高级", "摩托头盔-高级"], scheme=adv.scheme)
+            return other.ranking.demotions[0]
+
+        d = demoted(found.left_cut)
+        self.assertEqual((d.tier, d.brief), ("second", "收入只剩约 2 轮"))
+        self.assertAlmostEqual(d.cut, found.left_cut, places=9)
+        self.assertIsNone(demoted(found.left_cut + 1e-6))
 
     def test_must_and_reroll_level(self):
         # 必选那一项不扣收入折算（只折算其余的正分），也不降档

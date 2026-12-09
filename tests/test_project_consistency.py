@@ -1192,7 +1192,8 @@ class AssetsManifestTest(unittest.TestCase):
         known = set(assets.AssetItem.__dataclass_fields__)
         for it in self.items:
             with self.subTest(item=f"{it.get('dir')}/{it.get('file')}"):
-                self.assertLessEqual(set(it) - {"fallback"}, known)  # 多出来的字段 load_manifest 会悄悄丢掉（fallback 另读）
+                # 多出来的字段 load_manifest 会悄悄丢掉（fallback、backup 另读）
+                self.assertLessEqual(set(it) - {"fallback", "backup"}, known)
                 self.assertIn(it["dir"], self.DIRS)
                 self.assertRegex(it["file"], r"^[\w.\-]+\.png$")
                 self.assertIsInstance(it["size"], int)
@@ -1201,16 +1202,18 @@ class AssetsManifestTest(unittest.TestCase):
                 if it.get("bundled"):
                     self.assertNotIn("url", it)
                     self.assertNotIn("fallback", it)
+                    self.assertNotIn("backup", it)
                     continue
                 if it.get("mirror"):  # 备用地址上的图片：地址带内容的 SHA-1，不带 wiki 的文件页
                     self.assertIs(it["mirror"], True)
                     self.assertNotIn("title", it)
                     self.assertNotIn("api", it)
                     self.assertNotIn("crop", it)
+                    self.assertNotIn("backup", it)
                     self.assertEqual(it["url"], f"{update.MIRROR_BASE}assets/{it['dir']}/{it['sha1']}/{it['file']}")
                     if "fallback" in it:  # 不用官方备用地址的复刻版本照它下：wiki 上的那张、或从卡面现裁，字段同普通的项
                         fallback = it["fallback"]
-                        self.assertLessEqual(set(fallback), known - {"dir", "file", "mirror", "bundled"})
+                        self.assertLessEqual(set(fallback), known - {"dir", "file", "mirror", "bundled", "backup"})
                         self.assertIsInstance(fallback["size"], int)
                         self.assertGreater(fallback["size"], 0)
                         self.assertRegex(fallback["sha1"], r"^[0-9a-f]{40}$")
@@ -1218,6 +1221,50 @@ class AssetsManifestTest(unittest.TestCase):
                     continue
                 self.assertNotIn("fallback", it)
                 self.wiki_fields(it["file"], it)
+                if "crop" not in it:
+                    # 普通的项（wiki 上那张）：backup 的大小、SHA-1 和这一项一样，地址换到备用地址
+                    self.assertEqual((it["backup"]["size"], it["backup"]["sha1"]), (it["size"], it["sha1"]))
+                    self.assertEqual(it["backup"]["url"],
+                                     f"{update.MIRROR_BASE}assets/{it['dir']}/{it['sha1']}/{it['file']}")
+
+    def test_backup_field(self):
+        """带 crop 的项（下载的是卡面）的 backup 是裁好的角色照：大小、SHA-1 和这一项（卡面的）不一样，地址在备用地址的图片
+        下面；每项都带 backup（mirror、bundled 除外）。"""
+        cropped = [it for it in self.items if "crop" in it]
+        self.assertTrue(cropped)
+        for it in cropped:
+            with self.subTest(item=f"{it['dir']}/{it['file']}"):
+                backup = it["backup"]
+                self.assertEqual(set(backup), {"url", "size", "sha1"})
+                self.assertEqual(backup["url"],
+                                 f"{update.MIRROR_BASE}assets/{it['dir']}/{backup['sha1']}/{it['file']}")
+                self.assertRegex(backup["sha1"], r"^[0-9a-f]{40}$")
+                self.assertIsInstance(backup["size"], int)
+                self.assertGreater(backup["size"], 0)
+                self.assertNotEqual((backup["size"], backup["sha1"]), (it["size"], it["sha1"]))
+        for it in self.downloads:
+            with self.subTest(item=f"{it['dir']}/{it['file']}"):
+                if it.get("mirror"):
+                    self.assertNotIn("backup", it)
+                else:
+                    self.assertIn("backup", it)
+
+    def test_backup_files_match_dev(self):
+        """backup 的大小、SHA-1 就是开发目录里的最终图片 assets/<dir>/<file>：清单改了图片以后要重新生成（tools/make_assets_manifest.py
+        --backup-only）。一张都还没下载时跳过。"""
+        if not any(f for kind in ("heroes", "profiles", "chips") for f in (PROJECT / "assets" / kind).glob("*.png")):
+            self.skipTest("还没有下载识别图片（不随仓库发布）")
+        for it in self.downloads:
+            if it.get("mirror"):  # 备用地址上的项本来就不从 wiki 下，不带 backup
+                continue
+            path = PROJECT / "assets" / it["dir"] / it["file"]
+            with self.subTest(item=f"{it['dir']}/{it['file']}"):
+                if not path.is_file():
+                    self.assertNotIn("backup", it)
+                    continue
+                data = path.read_bytes()
+                self.assertEqual(it["backup"]["size"], len(data))
+                self.assertEqual(it["backup"]["sha1"], hashlib.sha1(data).hexdigest())
 
     def wiki_fields(self, file: str, it: dict) -> None:
         """照 BWIKI 下的一项（或备用地址上的项的 fallback）：有文件页和地址。"""

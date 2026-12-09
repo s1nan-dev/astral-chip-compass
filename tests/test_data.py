@@ -57,7 +57,7 @@ class DataTest(unittest.TestCase):
 
         c = chips["拳击手套-高级"]
         self.assertEqual((c.rarity, c.base, c.class_points), ("金", 60, {"攻击": 30}))
-        self.assertEqual(len(c.fit), 17)
+        self.assertEqual(len(c.fit), 18)
         self.assertIn("邦妮", c.fit)
         self.assertIn("远野汉娜", c.fit)
 
@@ -161,7 +161,8 @@ class DataTest(unittest.TestCase):
         texts += [c.reason for c in db.combos] + [t.reason for t in db.teammate_rules]
         texts += [c.effect for c in db.chips.values()]
         internal = [t for t in db.traits if t != GENERAL_TRAIT and not any(t in x for x in texts)]
-        self.assertTrue({"抽牌多", "需要生存", "不靠战斗"} <= set(internal), internal)
+        # 「不靠战斗」现在用在阿兰娜的大碗炖肉理由里，不再是内部名
+        self.assertTrue({"抽牌多", "需要生存"} <= set(internal), internal)
         for trait, text in db.trait_shorts.items():
             with self.subTest(trait=trait, short=text):
                 self.assertLessEqual(len(f"另符合：{text}等"), SHORT_LIMIT)
@@ -197,7 +198,7 @@ class DataTest(unittest.TestCase):
         """data/meta.json 只写一个资料同步日期 data_date（合法日期），关于窗口显示的日期取它。"""
         meta = _data("meta.json")
         self.assertEqual(list(meta), ["data_date"])
-        self.assertEqual(meta["data_date"], "2026-11-12")
+        self.assertEqual(meta["data_date"], "2026-12-08")
         from datetime import date
         date.fromisoformat(meta["data_date"])
         self.assertEqual(self.db.meta, meta)
@@ -252,16 +253,17 @@ class DataTest(unittest.TestCase):
         for level, want in ((1, 0.25), (2, 5 / 12), (3, 1 / 3)):
             self.assertAlmostEqual(dict(got)[level], want)
         self.assertIsNone(info["海选赛运动场"].task_level_shares("普通"))  # 已结束的运动场没写
-        # 限时地图：运动场系列已结束，异变图书馆到 10-14
+        # 限时地图：运动场系列已结束，异变图书馆再开到 2027-01-11
         for m in ("海选赛运动场", "淘汰赛运动场", "决赛大赛场"):
             self.assertTrue(info[m].ended, m)
-        self.assertEqual(info["异变图书馆"].until, "2026-10-14")
+        self.assertEqual(info["异变图书馆"].until, "2027-01-11")
         self.assertFalse(info["水乡古镇"].limited)
         from datetime import date
 
         self.assertNotIn("海选赛运动场", self.db.active_maps(date(2026, 10, 2)))
         self.assertIn("异变图书馆", self.db.active_maps(date(2026, 10, 2)))
-        self.assertNotIn("异变图书馆", self.db.active_maps(date(2026, 10, 15)))
+        self.assertIn("异变图书馆", self.db.active_maps(date(2027, 1, 11)))
+        self.assertNotIn("异变图书馆", self.db.active_maps(date(2027, 1, 12)))
 
     def test_mutators(self):
         m = self.db.mutators

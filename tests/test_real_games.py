@@ -473,8 +473,8 @@ class ProgressCurrentTest(unittest.TestCase):
         hammer = lambda adv: next(e for e in adv.evals if e.chip.name == "星币锤")  # noqa: E731
         self.assertLess(hammer(by_cell).total, hammer(by_round).total)
         income = [p for p in hammer(by_cell).parts if p.label == "收入折算"]
-        # 第 9 轮、第 14 格：再过 3 轮（第 10、11 轮）就到第 17 格，其间没有第 3 的倍数轮，星光收入不再兑现
-        self.assertTrue(income and "到进度上限（17）前还有 0 次轮次奖励" in income[0].reason, income)
+        # 第 9 轮、第 14 格：进度上限折算成还剩 3 轮（第 10～12 轮），其间没有第 3 的倍数轮，星光收入不再兑现
+        self.assertTrue(income and "照一局通常的长度估，之后约还有 0.0 次轮次奖励" in income[0].reason, income)
 
     def test_progress_vetoes_false_new_game(self):
         """星数被读成 0、轮次读不出时，进度条还在第 13 格：不判新的一局。"""

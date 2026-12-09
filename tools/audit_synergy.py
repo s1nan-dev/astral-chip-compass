@@ -90,7 +90,7 @@ def map_pool(db, map_name: str | None) -> list[str]:
 def _plain(rule) -> bool:
     """不带条件的规则（地图、已持有、来源、轮次、难度都没写）。"""
     return not (rule.maps or rule.needs_owned or rule.needs_source or rule.without_source
-                or rule.max_round is not None or rule.difficulty is not None)
+                or rule.max_round is not None or rule.min_round is not None or rule.difficulty is not None)
 
 
 def hero_tiers(db, hero: str) -> dict[str, int]:

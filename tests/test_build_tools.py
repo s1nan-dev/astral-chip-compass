@@ -225,6 +225,79 @@ class MakeManifestTest(unittest.TestCase):
         self.assertEqual(self.fetcher_calls, [mock.call(interval=assets.API_INTERVAL)])
         self.assertTrue(self.fetcher_closed)
 
+    # ---- backup（wiki 被拦时改从备用地址下的那份最终图片）
+
+    def backup_only(self, *argv: str) -> tuple[int, str]:
+        """跑 --backup-only：不连 wiki（接口、取图器换成报错的替身），数据、图片指到临时文件夹。"""
+        mam = make_assets_manifest
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with mock.patch.object(mam.paths, "assets_dir",
+                               side_effect=lambda kind="": self.assets / kind if kind else self.assets), \
+                mock.patch.object(mam.paths, "data_dir", return_value=self.data), \
+                mock.patch.object(mam, "_Fetcher", side_effect=AssertionError("--backup-only 不连 wiki")), \
+                mock.patch.object(mam, "query_imageinfo", side_effect=AssertionError("--backup-only 不问了接口")), \
+                mock.patch.object(sys, "argv", ["make_assets_manifest.py", "--backup-only", *argv]), \
+                mock.patch.object(sys, "stdout", stream):
+            code = mam.main()
+        stream.flush()
+        return code, stream.buffer.getvalue().decode("utf-8")
+
+    def test_generated_items_have_backup(self):
+        """生成的清单里每一项都带 backup（mirror 项、bundled 项不带）：普通的项是 wiki 上那张，大小、SHA-1 和这一项一样；
+        开发目录里没有最终图片的项不带（照开发目录列表时本来就没有这样的项，改清单时才有，见下一条）。"""
+        code, out = self.run_main({"a.png": self.local_meta()})
+        self.assertEqual(code, 0, out)
+        items = {i["file"]: i for i in json.loads(self.manifest_path().read_text(encoding="utf-8"))["items"]}
+        self.assertEqual(items["a.png"]["backup"],
+                         {"url": f"{make_assets_manifest.MIRROR_BASE}assets/heroes/"
+                                 f"{hashlib.sha1(self.image).hexdigest()}/a.png",
+                          "size": len(self.image), "sha1": hashlib.sha1(self.image).hexdigest()})
+        self.assertNotIn("backup", items["star_bar.png"])  # 随发行版附带的
+        self.assertIn("带 backup（wiki 下不了时改从备用地址下）1 项", out)
+
+    def test_backup_only_refills_without_wiki(self):
+        """--backup-only：读现有的清单，只按开发目录里的文件重填各项的 backup，其余一个字不动（换行符、缩进、键的先后照
+        原来的，backup 放在这一项最后）；不连 wiki。开发目录里没有最终文件的项去掉 backup、打印出来，不报错。"""
+        mam = make_assets_manifest
+        self.manifest_path().write_bytes((b'{\r\n "version": 1,\r\n "generated": "2020-01-01",\r\n "note": "\xe6\x97\xa7",'
+                                          b'\r\n "items": [\r\n  {\r\n   "dir": "heroes",\r\n   "file": "a.png",\r\n'
+                                          b'   "size": 4,\r\n   "sha1": "old",\r\n'
+                                          b'   "backup": {"url": "old", "size": 1, "sha1": "old"}\r\n  },\r\n'
+                                          b'  {\r\n   "dir": "profiles",\r\n   "file": "gone.png",\r\n   "size": 9,\r\n'
+                                          b'   "sha1": "gone",\r\n   "backup": {"url": "old", "size": 9, "sha1": "gone"}\r\n  },\r\n'
+                                          b'  {\r\n   "dir": "stars",\r\n   "file": "star_bar.png",\r\n   "bundled": true,\r\n'
+                                          b'   "size": 5,\r\n   "sha1": "s"\r\n  }\r\n ]\r\n}\r\n'))
+        code, out = self.backup_only()
+        self.assertEqual(code, 0, out)
+        raw = self.manifest_path().read_bytes()
+        self.assertIn(b"\r\n", raw)  # 照原来的换行符
+        self.assertNotIn(b"\n\n", raw)
+        manifest = json.loads(raw.decode("utf-8"))
+        self.assertEqual(manifest["generated"], "2020-01-01")  # 其余不动
+        self.assertIn("backup：WIKI 下不了", manifest["note"])  # 说明补上 backup 那段
+        items = {i["file"]: i for i in manifest["items"]}
+        digest = hashlib.sha1(self.image).hexdigest()
+        self.assertEqual(items["a.png"]["backup"], {
+            "url": f"{mam.MIRROR_BASE}assets/heroes/{digest}/a.png", "size": len(self.image), "sha1": digest})
+        self.assertEqual(list(items["a.png"])[-1], "backup")  # 放在这一项最后
+        self.assertEqual(items["a.png"]["sha1"], "old")  # 别的键不动
+        self.assertNotIn("backup", items["gone.png"])  # 开发目录里没有：去掉
+        self.assertNotIn("backup", items["star_bar.png"])
+        self.assertIn("开发目录里没有最终图片、因而没有 backup 的 1 项：profiles/gone.png", out)
+
+    def test_backup_only_refuses_other_options(self):
+        """--backup-only 不和 --remote、--serial、--force 一起用；清单不在、读不出来时不写。"""
+        self.manifest_path().write_bytes(b'{"items": []}\n')
+        for extra in (("--remote", "x.json",), ("--serial", "3",), ("--force",)):
+            with self.subTest(extra=extra):
+                code, out = self.backup_only(*extra)
+                self.assertEqual(code, 1)
+                self.assertIn("--backup-only 不和", out)
+        self.manifest_path().unlink()
+        code, out = self.backup_only()
+        self.assertEqual(code, 1)
+        self.assertIn("找不到识别图片的清单", out)
+
     def test_megabytes_decimal(self):
         """打印的「需下载约 N MB」按十进制算（10^6 字节），和使用说明里写的首次下载多少兆一个算法；清单里记的是
         字节数，不受影响。"""
@@ -293,18 +366,28 @@ class MakeManifestTest(unittest.TestCase):
 
     def test_crop_items_ask_for_cards(self):
         """card_crops.json 里列的角色照问卡面：清单项的 title、url、size、sha1 是卡面的，另带 crop（照抄裁法）；开发目录里那张
-        是按这张卡面、这份裁法裁的（覆盖清单里有记录）时照常写清单，别的项照旧。"""
+        是按这张卡面、这份裁法裁的（覆盖清单里有记录）时照常写清单，别的项照旧。带 crop 的项另带 backup，是开发目录里裁好的
+        角色照（大小、SHA-1 和这一项（卡面的）不一样）。"""
         self.add_crop(cut_from=self.CARD)
         code, out = self.run_main({"a.png": self.local_meta(), self.CARD_TITLE: self.card_meta()})
         self.assertEqual(code, 0, out)
         manifest = json.loads(self.manifest_path().read_text(encoding="utf-8"))
         items = {i["file"]: i for i in manifest["items"]}
-        self.assertEqual(items[self.CROP_PHOTO], {"dir": "heroes", "file": self.CROP_PHOTO, "title": self.CARD_TITLE,
-                                                  **self.card_meta(), "crop": self.AFFINE})
+        photo = (self.assets / "heroes" / self.CROP_PHOTO).read_bytes()
+        self.assertEqual(items[self.CROP_PHOTO], {
+            "dir": "heroes", "file": self.CROP_PHOTO, "title": self.CARD_TITLE, **self.card_meta(), "crop": self.AFFINE,
+            "backup": {"url": f"{make_assets_manifest.MIRROR_BASE}assets/heroes/{hashlib.sha1(photo).hexdigest()}/"
+                              f"{self.CROP_PHOTO}", "size": len(photo), "sha1": hashlib.sha1(photo).hexdigest()}})
         self.assertNotIn("crop", items["a.png"])
+        # 普通的项最终就是 wiki 上那张：backup 的大小、SHA-1 和这一项的一样
+        self.assertEqual(items["a.png"]["backup"],
+                         {"url": f"{make_assets_manifest.MIRROR_BASE}assets/heroes/"
+                                 f"{hashlib.sha1(self.image).hexdigest()}/a.png",
+                          "size": len(self.image), "sha1": hashlib.sha1(self.image).hexdigest()})
         self.assertEqual(manifest["counts"]["heroes"], 2)
         self.assertEqual(manifest["download_bytes"], len(self.image) + len(self.CARD))
         self.assertIn("从卡面现裁 1", out)
+        self.assertIn("带 backup", out)
 
     def test_crop_not_cut_from_this_card_refuses(self):
         """开发目录里那张不是按 wiki 上现在这张卡面、这份裁法裁的（没有记录、卡面换了），本地也可能没有：打印出来、退出码 1、
@@ -1024,8 +1107,8 @@ class RemoteManifestTest(unittest.TestCase):
         return code, stream.buffer.getvalue().decode("utf-8")
 
     def test_writes_remote_manifest(self):
-        """项和自带清单的一样，去掉 stars 类和随发行版附带的；heroes 是 data/heroes.json 的全部角色；UTF-8、不带 BOM；
-        写完照程序认清单的规矩核得过；不写 data 下的清单。"""
+        """项和自带清单的一样，去掉 stars 类和随发行版附带的；项里照样带 backup（开发目录里的最终图片，地址在备用地址上），
+        heroes 是 data/heroes.json 的全部角色；UTF-8、不带 BOM；写完照程序认清单的规矩核得过；不写 data 下的清单。"""
         code, out = self.run_main(self.found(), "--remote", str(self.latest_path()), "--serial", "12")
         self.assertEqual(code, 0, out)
         data = self.latest_path().read_bytes()
@@ -1035,6 +1118,11 @@ class RemoteManifestTest(unittest.TestCase):
         self.assertEqual({item.name for item in remote.items},
                          {"heroes/UT_Hero_RolePhoto_101.png", "profiles/UT_Hero_ProfilePhoto_101.png",
                           "chips/UT_Relic_10001.png", "achieve/UT_Achieve_1000_Settlement.png"})
+        for item in remote.items:
+            with self.subTest(item=item.name):
+                self.assertIsNotNone(item.backup)
+                self.assertTrue(item.backup.url.startswith(make_assets_manifest.MIRROR_BASE))
+                self.assertEqual((item.backup.size, item.backup.sha1), (item.size, item.sha1))
         self.assertEqual(remote.heroes,
                          {i: assets.NewHero(i, name, make_assets_manifest.VERSION) for i, name in self.HEROES})
         self.assertIn("最新清单 4 项（不含 stars 类和随发行版附带的 1 项）、角色 2 个，序号 12", out)

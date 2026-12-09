@@ -103,6 +103,12 @@ PROMPT_HERO = "请在下方「筹码方案」卡片的角色下拉框中选择�
 # 角色胶囊的悬停说明也写这一句
 NEW_HERO = "这个角色是新出的，请更新拾星助手"
 HERO_PAUSED = "角色：待识别，推荐已暂停。选择角色后立即计算推荐。"
+# 异变图书馆选「未解的形态」转变方向的竞争界面（不是筹码三选一）：「推荐」卡片最上面的说明、一行显示时摘要里的那一项；
+# 角色待识别时卡片里写 CONTEND_HERO，只列四个方向
+CONTEND_TITLE = "选择「未解的形态」的转变方向"
+CONTEND_HERO = "角色待识别，选择角色后计算转变方向的推荐。"
+CONTEND_BEST = "转变方向首推："
+CONTEND_TARGETS = "转变方向："
 # 角色胶囊（「识别」卡片状态胶囊的第二项，排在识别本身的状态之后）的悬停说明：
 # 角色下拉框在下方的「筹码方案」卡片里。手动指定时的三种说明见 _show_hero_state
 HERO_AUTO_TIP = "根据游戏画面左下角的角色立绘识别。识别有误时，请在下方「筹码方案」卡片的角色下拉框中选择角色。"
@@ -689,8 +695,8 @@ UPDATE_DONE = "拾星助手已更新到 {version}。"
 # 刚换上新版本那一条（UPDATE_DONE）下面列的这一版的主要改动（update_done_text）：换上的正是 UPDATE_NEWS_VERSION 这一版时，
 # UPDATE_NEWS 一条一行、前面加「· 」（UPDATE_NEWS_ITEM），最后一行是 UPDATE_NEWS_SOON（空时不写）；版本号对不上（改了版本号、
 # 列表没跟着改）或者列表是空的，只写 UPDATE_DONE 那一句。发版定号时照这一版的发布说明挑几条短的改这几项（软件维护说明「版本号」）
-UPDATE_NEWS_VERSION = "1.3.2"
-UPDATE_NEWS = ("如果玩家正在使用自定义方案，进入别的流派时自动换筹码方案", "优化推荐模型")
+UPDATE_NEWS_VERSION = "1.4.0"
+UPDATE_NEWS = ("加入樱羽艾玛、二阶堂希罗", "加入异变图书馆的 5 个新筹码", "选择转变方向时也给推荐", "重做 24 名角色的默认推荐")
 UPDATE_NEWS_ITEM = "· {item}"
 UPDATE_NEWS_SOON = ""  # 即将上线的（例如「即将上线：……」）；这一版不写
 # 刚换上新版本那一条的最后一行（update_done_text，版本号对不对得上 UPDATE_NEWS_VERSION 都写）：从别处下载的人可以到官网的

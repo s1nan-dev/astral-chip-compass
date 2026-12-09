@@ -29,6 +29,7 @@
                is_crop_failure(reason)、GONE → 失败的原因是卡面裁不出角色照、wiki 上已删除；
                isolated(failed)、deferred(failed) → 这一轮的失败是不是个别图片下不了、其中明天再自动下载的那几张；
                cooldown() → 被站点防护拦下以后的冷却记录（until：到点的时刻），没有时为 None；
+               backup_ready(items) → items 里冷却期间照样能从备用地址下的那几张；
                fetch_remote_manifest(stop) → 取识别图片的最新清单，交回 REMOTE_SAVED 等几种之一（在后台线程里调用）；
                report_status() → 对局报告里识别图片的情况（清单版本、应有几张、本机有几张、缺的文件名、这次运行里下载的张数）；
                导入时由这里接上从卡面现裁角色照的函数（use_cropper 的 load：第一次要裁图时才导入）、这一版资料里的

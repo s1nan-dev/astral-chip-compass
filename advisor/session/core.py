@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import errors, perfstats
-from ..data import DB, DIFFICULTIES, EXTREME, HARD, LEVEL_NORMAL, NORMAL
+from ..data import DB, DIFFICULTIES, EXTREME, HARD, LEVEL_NORMAL, NORMAL, transform_sources, transform_targets
 from ..engine import default_rerolls, endless_wait, plan_of, scheme_drift
 from ..engine.context import TOP_STAR
 from ..pool import State, difficulty_of, owned_schools, rarity_rows
@@ -225,6 +225,11 @@ class Session:
         # 局面版本里界面那一半（另一半是三选一状态机跑过的次数 SelectTracker._runs）：用户在悬浮窗上改了会影响推荐的状态
         # （角色、地图、已有筹码、撤销新一局）就加一。识别线程在锁外算推荐，算完核对它没变才把结果装进去（SelectTracker._advise）
         self._edits = 0
+        # 异变图书馆选「未解的形态」转变方向的竞争界面（on_contend、on_contend_gone）：显示着没有、连着几帧没看到、上一次给出
+        # 的局面（去重键）。竞争界面不进三选一的状态机，新的一局不清（界面关掉时清）
+        self._contend_on = False
+        self._contend_gone = 0
+        self._contend_key = None
 
     def __setattr__(self, name: str, value) -> None:
         """状态字段（_FIELD_HOLDERS）各自放在 self.game / self.pending 等对象上，直接写到 Session 上时报错：
@@ -640,8 +645,71 @@ class Session:
 
         三选一界面没有显示、正在等候选筹码读全（holding：三选一刚出现时有筹码没读出来、刷新后的候选还没读全等）时返回
         None：之后的画面照常按新方案计算。
-        画面和方案都没变（例如改的是方案的说明）时也返回 None，不重复给推荐。"""
-        return self.select.recompute()
+        画面和方案都没变（例如改的是方案的说明）时也返回 None，不重复给推荐。
+        三选一没有显示、选转变方向的竞争界面显示着时，按当前局面重算那四个方向（_contend_event：局面没变时返回 None）。"""
+        ev = self.select.recompute()
+        if ev is None and self._contend_on and not self.select.visible:
+            ev = self._contend_event()
+        return ev
+
+    # ------------------------------------------------------------ 选转变方向的竞争界面
+
+    @property
+    def contend_visible(self) -> bool:
+        """选转变方向的竞争界面显示着（on_contend 以后、还没按关掉处理）：识别流程据此在看不到它的帧上调 on_contend_gone
+        （WatchHints.contend）。"""
+        return self._contend_on
+
+    def on_contend(self) -> Event | None:
+        """识别流程认出了异变图书馆选「未解的形态」转变方向的竞争界面（标题和三选一一样，四张牌，见
+        vision.chip_select.is_contend_screen）：按当前局面给四个转变方向（data.transform_targets）的推荐，发 contend 事件。
+        同一个局面只给一次；角色、已有筹码、地图等变了（局面不同）再给一次。
+        - 三选一还显示着（上一帧还是三选一、要再看不到一帧才按关掉处理）时先不给：等三选一关掉的那一帧（悬浮窗先收起三选一，
+          再显示这一块）。
+        - 角色待识别时不算推荐，只发一次 advice 为 None 的 contend（悬浮窗请用户选角色）；选了角色以后悬浮窗调 recompute 重算。
+        不碰三选一：次数、推荐日志、选中记录、已有筹码都不动。推荐在调用方持着的锁里算（四张牌只算一次，局面变了才再算）。"""
+        self._contend_gone = 0
+        self._contend_on = True
+        if self.select.visible:
+            return None
+        return self._contend_event()
+
+    def on_contend_gone(self) -> Event | None:
+        """竞争界面显示着时，这一帧没看到它：连着 selection.GONE_FRAMES 帧看不到才按关掉处理，发 contend_idle；一帧闪烁
+        不撤。没显示时什么都不做。"""
+        if not self._contend_on:
+            return None
+        self._contend_gone += 1
+        if self._contend_gone < selection.GONE_FRAMES:
+            return None
+        self._contend_on = False
+        self._contend_gone = 0
+        self._contend_key = None
+        return self._event("contend_idle")
+
+    def _contend_event(self) -> Event | None:
+        """按当前局面算四个转变方向的推荐（contend_state、engine.advise 不按方案），和上一次给的局面一样时返回 None。"""
+        targets = list(transform_targets(self.db))
+        if not targets:
+            return None
+        if self.hero_source == "pending":
+            key = ("hero", self.game.new_hero)
+            if key == self._contend_key:
+                return None
+            self._contend_key = key
+            return self._event("contend", offer=targets)
+        state = self.contend_state()
+        key = ("advice", state)
+        if key == self._contend_key:
+            return None
+        # 先记下去重键：算推荐出错时不每帧重试（出错由调用方记下，这一次界面不给推荐）
+        self._contend_key = key
+        # 推荐引擎经 selection 模块调用（和三选一同一个替换点：测试把它换成假的时这里一起换）
+        advice = selection.advise(self.db, state, targets, scheme=None)
+        g = self.game
+        unknown = bool(g.panel_needed) and not (g._resume_check and state.owned)
+        return self._event("contend", advice=advice, state=state, offer=targets, owned_unknown=unknown,
+                           map_source=self.map_source, difficulty_source=self.difficulty_info.source)
 
     def _recorded(self) -> None:
         """这一局记下了筹码：新一局的撤销到此为止。"""
@@ -752,7 +820,9 @@ class Session:
     def add_chip(self, name: str, source: str = "added", direct: bool = False) -> bool:
         """补录一个不经三选一得到的筹码（地图发放、随机来源、断线后被代选等）。返回是否记进了已有筹码。
         direct：这次补录的确实不是三选一拿到的（飞羽手环定期给的、神秘宝藏的宝箱等），记进 GameState.direct，
-        剩余三选一次数不把它算成拿过一次三选一；待补录的升星（unrecorded）走同一条路，不能记。"""
+        剩余三选一次数不把它算成拿过一次三选一；待补录的升星（unrecorded）走同一条路，不能记。
+        补录的是已有的会转变的筹码转变成的（异变图书馆的未解的形态变成魔法扫帚等，data.transform_targets）：原地换掉那一个
+        （位置不变，它的来源、记号一起去掉），不另加一个；转变不是新得到筹码，不抵待补录。"""
         try:
             chip = self.db.resolve_chip(name).name
         except KeyError:
@@ -760,7 +830,21 @@ class Session:
         if chip in self.settings.owned:
             return False
         self._edits += 1
-        self.settings.owned.append(chip)
+        owned = self.settings.owned
+        src = next((n for n in transform_sources(self.db) if n in owned and chip in transform_targets(self.db, n)), None)
+        if src is not None:
+            g = self.game
+            owned[owned.index(src)] = chip
+            for marks in (g.chip_sources, g.owned_sources, g._pick_offers):
+                marks.pop(src, None)
+            g.direct.discard(src)
+            g._panel_seen.discard(src)
+            g.chip_sources[chip] = source
+            g.owned_sources[chip] = source if source in CHIP_SOURCE_LABEL else None
+            self._recorded()
+            self.save()
+            return True
+        owned.append(chip)
         self.game.chip_sources[chip] = source
         self.game.owned_sources[chip] = (
             "direct" if direct else source if source in CHIP_SOURCE_LABEL else None)
@@ -2108,12 +2192,42 @@ class Session:
             if maps and len(maps) == 1:
                 map_name = next(iter(maps))
         rerolls = seen.rerolls if seen.rerolls is not None else self._default_rerolls(star, owned)
-        # 引擎的可选字段（地图待识别时的候选、队友、畸变组件）：State 有这些字段时才传
+        # 读不出刷新次数、按默认值补的（_default_rerolls，可能的最多次数）：引擎不按「多出来的刷新」算
+        info = self.difficulty_info
+        extra = self._state_extra(owned, map_name, rerolls_known=seen.rerolls is not None, info=info)
+        return State(
+            hero=s.hero, star=star, round=s.round, map=map_name,
+            owned=owned, source=source, tier=tier, rerolls=rerolls,
+            probabilities=probabilities, left_rarity=rarity[0],
+            difficulty=NORMAL if info.level == LEVEL_NORMAL else None, **extra,
+        )
+
+    def contend_state(self) -> State:
+        """选转变方向的竞争界面上的局面（传给 engine.advise，见 on_contend）：角色、星数、轮次、已有筹码、地图、难度和
+        build_state 一样取，地图没认出时按已有筹码和四个方向里的地图专属筹码推定（转变方向只在异变图书馆）。画面上没有
+        概率行和刷新：来源按升星、刷新次数为 0（不算「刷新」那一项）。只读记账，不改三选一的记录（build_state 会记下这次
+        三选一的来源等，这里不调它）。"""
+        s = self.settings
+        owned = tuple(n for n in s.owned if n in self.db.chips)
+        map_name = s.map
+        if map_name is None:
+            maps = self._chip_maps(transform_targets(self.db))
+            if maps and len(maps) == 1:
+                map_name = next(iter(maps))
+        info = self.difficulty_info
+        extra = self._state_extra(owned, map_name, rerolls_known=True, info=info)
+        return State(
+            hero=s.hero, star=s.star, round=s.round, map=map_name, owned=owned, source="levelup", rerolls=0,
+            difficulty=NORMAL if info.level == LEVEL_NORMAL else None, **extra,
+        )
+
+    def _state_extra(self, owned: tuple, map_name: str | None, rerolls_known: bool, info: DifficultyInfo) -> dict:
+        """局面里引擎的可选字段（地图待识别时的候选、队友、畸变组件、进度、不经三选一拿到的个数、循环往复、难度等）：
+        State 有这些字段时才传。build_state 和 contend_state 共用；info 是本局难度（difficulty_info，调用方取一次）。"""
         extra = {}
         fields = getattr(State, "__dataclass_fields__", {})
         if "rerolls_known" in fields:
-            # 读不出刷新次数、按默认值补的（_default_rerolls，可能的最多次数）：引擎不按「多出来的刷新」算
-            extra["rerolls_known"] = seen.rerolls is not None
+            extra["rerolls_known"] = rerolls_known
         if "map_candidates" in fields:
             extra["map_candidates"] = tuple(self.game.map_candidates) if map_name is None else ()
         if "teammates" in fields:
@@ -2141,18 +2255,12 @@ class Session:
         # 本局难度（difficulty_info）：档位为普通时按普通难度的概率表和进度上限计算；困难及以上和不知道的都按
         # 困难及以上计算，State.difficulty 记为 None。具体档位和难度名另用于引擎的「难度」分项：噩梦及以上时摩托头盔-高级
         # 加分（[survival] nightmare_*），难度名是极限时 [extreme] 的几个筹码加分；进度条读不出时进度上限按难度名取那一列，
-        # 难度名是极限时一局的筹码任务数取极限的
-        info = self.difficulty_info
+        # 难度名是极限时一局的筹码任务数取极限的（State.difficulty 由调用方按同一个 info 填）
         if "difficulty_level" in fields:
             extra["difficulty_level"] = info.level
         if "difficulty_name" in fields:
             extra["difficulty_name"] = info.name
-        return State(
-            hero=s.hero, star=star, round=s.round, map=map_name,
-            owned=owned, source=source, tier=tier, rerolls=rerolls,
-            probabilities=probabilities, left_rarity=rarity[0],
-            difficulty=NORMAL if info.level == LEVEL_NORMAL else None, **extra,
-        )
+        return extra
 
     def _open_judged(self, seen, source: str) -> None:
         """这次三选一的来源（build_state 每次算局面时调用，source 是这一帧按概率行判断的）。
@@ -2859,6 +2967,8 @@ class WatchHints:
     game_quiet: bool = False
     # 在等结算数据表（Session.wants_table）：识别流程每帧先看一眼是不是数据表，像的才读
     wants_table: bool = False
+    # 选转变方向的竞争界面显示着（Session.contend_visible）：这一帧没看到它时识别流程告诉记账（Session.on_contend_gone）
+    contend: bool = False
 
     @classmethod
     def of(cls, session, seen=None) -> WatchHints:
@@ -2882,4 +2992,5 @@ class WatchHints:
             round_now=session.settings.round,
             game_quiet=session.game_quiet is True,
             wants_table=session.wants_table,
+            contend=getattr(session, "contend_visible", False) is True,
         )

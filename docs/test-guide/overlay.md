@@ -96,7 +96,7 @@
   - `test_midgame_new_game_needs_action`、`test_star_and_hero_new_game_are_midgame`、`test_select_screen_new_game_stays_info` 失败 → 对局中途判定新一局的两种提示行、区域或「只作说明」的判断改了。
   - `test_new_game_undo*`、`test_undo_new_game_restores_panel_prompt_state` 失败 → 撤销新一局恢复的状态或提示收起改了。
   - `test_unrecorded_gain_and_search`、`test_pick_reverted` 失败 → 补录流程或「候选再次出现时撤销选择」改了。
-  - `test_granted_chips_dragon_palace` 失败 → 地图发放的筹码行改了。
+  - `test_granted_chips_dragon_palace` 失败 → 地图发放的筹码行改了；`test_granted_chips_transform` 失败 → 异变图书馆会转变的筹码：补录按钮先后给的筹码，或记下转变方向时原地换掉未解的形态（`Session.add_chip`）改了。
   - `test_no_class_while_hero_pending` 失败 → `overlay_parts/status.py` 角色待识别时又按上一局的角色写了职业胶囊或悬停里职业那一句；`test_map_hint_waits_for_game` 失败 → `scheme_card.show_map_row` 的 `map_entered`、或 `layout.apply_mode` 里地图选择行的显示条件改了。
   - `test_extra_chip_source_highlights_add`、`test_mysterious_treasure_quick_add`、`test_extra_chip_sources_joined` 失败 → 「补录筹码」按钮的显示条件或文案改了（组件名和资料不一致时也会先在这里失败，资料里改了名字时要一起改）。
   - `test_quick_add_marks_direct_only_with_source_and_no_unrecorded`、`test_quick_add_direct_follows_session_unrecorded`、`test_quick_add_not_direct_while_missed_pick_pending` 失败 → 补录时记不记为不经三选一获得（`Overlay.add_owned` 交给 `Session.add_chip` 的 `direct`）的条件改了：要有不经三选一的来源，待补录的升星按同一把锁里取的快照（`unrecorded`）算，「未检测到选择」的补录行（`missed_offer`）还在、补的可能就是那次选的时不记。

@@ -130,9 +130,12 @@ class ZipWriterTest(unittest.TestCase):
         zip_path = self.base / "ACC-test.zip"
         dest = self.base / "expand"
         self.make(release, zip_path)
+        # 不带 PSModulePath：从 PowerShell 7 里跑测试时，Windows PowerShell 5.1 继承了它会加载 7 的 Archive 模块，那一份调
+        # .NET Framework 里没有的重载，一个文件都解不出来、退出码却是 0
+        env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
         subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command",
                         f"Expand-Archive -LiteralPath '{zip_path}' -DestinationPath '{dest}' -Force"],
-                       check=True, capture_output=True, timeout=300)
+                       check=True, capture_output=True, timeout=300, env=env)
         got = dest / release.name
         expected = {p.relative_to(release).as_posix(): p for p in release.rglob("*") if p.is_file()}
         actual = {p.relative_to(got).as_posix(): p for p in got.rglob("*") if p.is_file()}

@@ -92,6 +92,11 @@
   {"code": 89, "name": "汉娜人偶", "en": "Hanna Doll"},
   {"code": 90, "name": "采集篮", "en": "Gathering Basket"},
   {"code": 91, "name": "妖精之翼", "en": "Fairy Wings"},
-  {"code": 92, "name": "完美的树枝", "en": "Perfect Branch"}
+  {"code": 92, "name": "完美的树枝", "en": "Perfect Branch"},
+  {"code": 93, "name": "未解的形态", "en": "Unknown Form"},
+  {"code": 94, "name": "魔法扫帚", "en": "Magic Broom"},
+  {"code": 95, "name": "小白鸟", "en": "White Bird"},
+  {"code": 96, "name": "仪礼剑", "en": "The Ceremonial Sword"},
+  {"code": 97, "name": "花型头饰", "en": "Floral Hair Ornament"}
  ]
 }

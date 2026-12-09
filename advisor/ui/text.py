@@ -1424,7 +1424,7 @@ MOVE_MIXED_TIP = ("和同为{tier}的{others}相比，选择以后之后几次�
 MOVE_LAST_TIP = "预计之后没有筹码三选一，选哪张都不影响之后出现的筹码；和同为{tier}的{others}照方案的顺位排。"
 MOVE_RATES = "方案里{words}的筹码在下一次三选一里至少出现一张的机会现在 {before}，{choices}。"
 MOVE_RANK = "「{chip}」（顺位 {rank}）"
-# 收入降档（engine.Demotion，橙色）：{brief} 是剩下多少兑现机会（「星光只剩 1 次兑现」），{reason} 是收入折算的整句，
+# 收入降档（engine.Demotion，橙色）：{brief} 是剩下多少兑现机会（「星光只剩约 1 次兑现」），{reason} 是收入折算的整句，
 # {low} 是当作的那一档（「可选」「未标记」），{place} 是原来的位次（「推荐 1」）。降档只按剩下的兑现次数算（满 3 星后的减半
 # 照算进分里，不算进要不要降）；打折一半以上（正好一半也算，rules.toml [scheme] income_demote）时降
 DEMOTE_TEXT = "{brief}，按低一档排"
@@ -1612,7 +1612,7 @@ def move_pills(adv, ranking, slot: int) -> list[ReasonPill]:
 
 
 def demotion_pills(ranking, slot: int) -> list[ReasonPill]:
-    """收入降档（engine.Ranking.demotions）：「星光只剩 1 次兑现，按低一档排」（橙），悬停是收入折算的整句接按低一档排的说明。"""
+    """收入降档（engine.Ranking.demotions）：「星光只剩约 1 次兑现，按低一档排」（橙），悬停是收入折算的整句接按低一档排的说明。"""
     demotions = getattr(ranking, "demotions", None) or ()
     found = demotions[slot] if 0 <= slot < len(demotions) else None
     if found is None:

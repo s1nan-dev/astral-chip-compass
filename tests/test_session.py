@@ -3254,7 +3254,7 @@ class HudParseTest(unittest.TestCase):
         仍列在候选里；只有它的任务条数领先时才认定为它。"""
         retired = retired_maps(self.db)
         self.assertTrue({"海选赛运动场", "淘汰赛运动场", "决赛大赛场"} <= retired)  # data/maps.json 的标注
-        self.assertNotIn("异变图书馆", retired)  # 限时地图，但还没结束（到 2026-10-14）
+        self.assertNotIn("异变图书馆", retired)  # 限时地图，但还没结束（到 2027-01-11）
         guess = _guess_map(self.db, self.panel(self.SHARED))
         self.assertEqual((guess.map, guess.map_confidence), ("龙宫游乐园", "medium"))
         self.assertEqual(guess.map_candidates[:2], ["龙宫游乐园", "淘汰赛运动场"])

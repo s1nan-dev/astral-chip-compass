@@ -9,10 +9,10 @@ R2 上的东西（存储桶 BUCKET，公开地址 PUBLIC_BASE）：
                             手动下载地址就是它，名字不能改
   notes/<版本>.txt          这一版改了什么（UTF-8 纯文本），带 --notes 时才传
   assets/<dir>/<sha1>/<file>
-                            首次运行时下载的识别图片里，wiki 上没有、或和游戏里不一样的几张（data/assets_manifest.json 里
-                            mirror 为 true 的项）。
-                            地址里带着内容的 SHA-1，同一个地址的内容永远不变，缓存同发行包。这几张要在建 GitHub 发布页之前
-                            就传好：新版本发出去以后玩家一打开就要下
+                            首次运行时下载的全部识别图片（data/assets_manifest.json 里每项的 backup：普通的项是 wiki 上那张、
+                            带 crop 的项是裁好的角色照），以及 wiki 上没有、或和游戏里不一样的几张（mirror 为 true 的项）。
+                            地址里带着内容的 SHA-1，同一个地址的内容永远不变，缓存同发行包。这些图要在建 GitHub 发布页之前
+                            就传好：新版本发出去以后玩家一打开就要下；wiki 被站点防护拦下时程序改从这里下
   latest.json               程序查更新先读它，不缓存。各项见 latest_manifest()
   assets-latest.json        识别图片的最新清单（游戏出了新造型、随程序带的清单里没有的图），程序检查更新时取，不缓存。
                             由 tools/make_assets_manifest.py --remote 生成，带 --assets-latest 传；先照程序认清单的规矩
@@ -26,8 +26,9 @@ ACC-<版本>.zip 和 ACC-<版本>.files.json），再照下面的顺序运行本
 
 顺序（一步做完才做下一步；中途失败就停下，不自动回滚）：
   1. 核对 GitHub（--skip-github-check 跳过，打一行警告）
-  2. 传备用地址上的识别图片：清单里 mirror 为 true 的几张，先逐张核对本地文件和清单（大小、SHA-1、地址），全部核对完再传，
-     传完从公开地址读回来核对大小和 SHA-1。清单里没有这样的图片时打一行说明、接着往下走
+  2. 传识别图片：清单里每项的 backup（wiki 下不了时改从这里下）和 mirror 为 true 的那几张，先逐张核对本地文件和清单
+     （大小、SHA-1、地址），全部核对完再传，传完从公开地址读回来核对大小和 SHA-1。清单里没有这样的图片时打一行说明、
+     接着往下走
   3. 传 releases/ACC-<版本>.zip
   4. 从公开地址下回来，核对大小和 SHA-256
   5. 传 releases/ACC-<版本>.files.json
@@ -41,8 +42,9 @@ ACC-<版本>.zip 和 ACC-<版本>.files.json），再照下面的顺序运行本
 latest.json 最后才传：前面哪一步失败，程序查更新看到的都还是原来那一版。停下时写明停在哪一步、R2 上现在是什么状态
 （哪些传上去了、哪些还是原来的）。同一版重新运行没有副作用：每个文件都是整个覆盖。
 
-发版的先后：新版本发出去以后玩家一打开就要下那几张备用地址上的图片，所以先传图片、再建 GitHub 发布页、最后照原来的流程传发行包：
-  1. 运行 --assets-only 只传备用地址上的识别图片（不核对 GitHub，不传发行包和 latest.json）；
+发版的先后：新版本发出去以后玩家一打开就要下全部识别图片（wiki 被拦下时空着手会一直下不到），所以先传图片、再建 GitHub
+发布页、最后照原来的流程传发行包：
+  1. 运行 --assets-only 只传识别图片（不核对 GitHub，不传发行包和 latest.json）；
   2. 在 GitHub 上建这一版的发布页；
   3. 不带 --assets-only 照原来的流程运行：图片再传一遍、核对一遍（图片很小，整个覆盖没有副作用），免得漏了。
 
@@ -58,7 +60,7 @@ CRLF、LF 都行，空行、首尾空白、开头的 BOM、# 开头的说明行�
 不打印、不写进任何文件，进度、报错和异常的说明里遇到就换成占位（Redactor）；输出里的地址只有公开地址和 GitHub 的接口。
 
 用法（在项目根目录下）：
-  .venv\\Scripts\\python tools\\upload_r2.py --assets-only   发版的第一步：只传备用地址上的识别图片（不用先建 GitHub 发布页，也不读
+  .venv\\Scripts\\python tools\\upload_r2.py --assets-only   发版的第一步：只传识别图片（不用先建 GitHub 发布页，也不读
                                                           版本号）
   .venv\\Scripts\\python tools\\upload_r2.py --notes 说明.txt --dry-run   先试运行：核对 GitHub、列出要传的东西，不连 R2
   .venv\\Scripts\\python tools\\upload_r2.py --notes 说明.txt             真传（图片也再传一遍、核对一遍）
@@ -69,7 +71,7 @@ CRLF、LF 都行，空行、首尾空白、开头的 BOM、# 开头的说明行�
                         不读版本号
   --assets-latest 路径  只传识别图片的最新清单（assets-latest.json）：不核对 GitHub，不传别的；和 --assets-only 不能一起用。
                         试运行只核对本地文件、列出要做的事，不连 R2、也不读备用地址上那份的序号
-  --manifest 路径       识别图片的清单，默认 data\\assets_manifest.json；只取其中 mirror 为 true 的项
+  --manifest 路径       识别图片的清单，默认 data\\assets_manifest.json；每项的 backup 和 mirror 为 true 的项都要传
   --assets-dir 路径     本地图片所在的文件夹，默认项目根目录下的 assets（图片在 <assets-dir>\\<dir>\\<file>）
   --zip 路径            发行包，默认 dist\\ACC-<版本>.zip（文件名必须是 ACC-<版本>.zip，版本号取 advisor/version.py）
   --files-manifest 路径 发行包的文件清单，默认压缩包旁边的 ACC-<版本>.files.json（打包脚本生成）；要和压缩包是同一次
@@ -553,6 +555,7 @@ class Item:
     data: bytes | None = None
     disposition: str | None = None
     sha1: str | None = None  # 备用地址上的识别图片：清单里写的 SHA-1，从公开地址读回来时按它核对
+    mirror: bool = False  # 识别图片里 wiki 上没有的那几张（清单的 mirror 项）；False 的是 wiki 被拦时用的副本（backup）
 
     def headers(self) -> dict[str, str]:
         """跟着正文一起存进 R2、下载时原样回给浏览器和程序的几个头（都签进签名）。"""
@@ -743,8 +746,13 @@ class Upload:
         return data
 
     def read_assets(self, path: Path) -> list[Item]:
-        """读识别图片的清单（data/assets_manifest.json），挑出 mirror 为 true 的几张，逐张和本地文件核对。全部对了才返回；
+        """读识别图片的清单（data/assets_manifest.json），挑出要放备用地址的图片，逐张和本地文件核对。全部对了才返回；
         有一张不对就停下（这时还什么都没传）。清单里没有这样的项时返回空表。
+
+        要传的是两类：
+        - 每项的 backup（wiki 被站点防护拦下时程序改从这里下）：最终图片就是开发目录里的 assets/<dir>/<file>，backup 写的
+          大小、SHA-1 就是它（普通的项和清单上的 size、sha1 一样；带 crop 的项是裁好的角色照，和这一项（卡面的）不一样）；
+        - mirror 为 true 的项：wiki 上没有、或和游戏里不一样的图，本来就从备用地址下。
 
         地址里带着内容的 SHA-1（assets/<dir>/<sha1>/<file>），所以要求 url 正好是公开地址加上这个名字、本地文件的大小和
         SHA-1 也和清单写的一样：程序下载时按这两项核对，对不上就算失败，传一张内容不一样的上去等于发个坏版本。"""
@@ -755,7 +763,8 @@ class Upload:
         except (OSError, ValueError) as e:
             raise self.fail(f"读不了识别图片的清单：{path}（{e}）") from None
         entries = raw.get("items") if isinstance(raw, dict) else None
-        wanted = [entry for entry in entries if isinstance(entry, dict) and entry.get("mirror")] \
+        wanted = [entry for entry in entries
+                  if isinstance(entry, dict) and (entry.get("mirror") or "backup" in entry)] \
             if isinstance(entries, list) else []
         items, problems = [], []
         for entry in wanted:
@@ -771,17 +780,27 @@ class Upload:
         return items
 
     def read_asset(self, entry: dict) -> tuple[Item | None, str | None]:
-        """清单里 mirror 为 true 的一项：返回（要传的 Item, None）或者（None, 哪里不对）。"""
+        """清单里要传的一项（mirror 为 true 的项，或者带 backup 的项）：返回（要传的 Item, None）或者（None, 哪里不对）。
+        mirror 项传的是它自己（url、size、sha1）；带 backup 的项传 backup 写的那份最终图片。"""
         folder, name = entry.get("dir"), entry.get("file")
         label = f"{folder}/{name}" if isinstance(folder, str) and isinstance(name, str) else repr(entry)
         if not (isinstance(folder, str) and isinstance(name, str) and folder and name):
             return None, f"{label}：清单里没有 dir、file"
-        size, sha1 = entry.get("size"), entry.get("sha1")
+        if entry.get("mirror"):
+            meta, what = entry, "清单里没有"
+        else:
+            meta = entry.get("backup")
+            if not isinstance(meta, dict):
+                return None, f"{label}：清单里的 backup 不是对象"
+            what = "backup 里没有"
+        size, sha1 = meta.get("size"), meta.get("sha1")
         if not isinstance(sha1, str) or not sha1:
-            return None, f"{label}：清单里没有 sha1"
+            return None, f"{label}：{what} sha1"
+        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+            return None, f"{label}：{what} size，或 size 不是正整数"
         key = f"{ASSETS_PREFIX}{folder}/{sha1}/{name}"
-        if entry.get("url") != self.base + uri_encode(key, keep_slash=True):
-            return None, f"{label}：url 应是以公开地址开头的 {self.base + key}，清单写的是 {entry.get('url')}"
+        if meta.get("url") != self.base + uri_encode(key, keep_slash=True):
+            return None, f"{label}：url 应是以公开地址开头的 {self.base + key}，清单写的是 {meta.get('url')}"
         local = self.assets_dir / folder / name
         try:
             have_size, have_sha1, sha256 = file_digests(local)
@@ -793,7 +812,8 @@ class Upload:
             return None, f"{label}：本地是 {have_size:,} 字节，清单写的是 {size:,} 字节"
         if have_sha1 != sha1:
             return None, f"{label}：本地的 SHA-1 是 {have_sha1}，清单写的是 {sha1}"
-        return Item(key, IMAGE_TYPE, CACHE_RELEASE, size, sha256, path=local, sha1=sha1), None
+        return Item(key, IMAGE_TYPE, CACHE_RELEASE, size, sha256, path=local, sha1=sha1,
+                    mirror=bool(entry.get("mirror"))), None
 
     def read_assets_latest(self, path: Path) -> Item:
         """读识别图片的最新清单（tools/make_assets_manifest.py --remote 生成的），照程序认清单的规矩核对（advisor.assets.
@@ -829,11 +849,14 @@ class Upload:
         self.say("  令牌文件：三项都在（内容不显示）")
 
     def assets_line(self) -> str:
-        """概览里说一句备用地址上的识别图片有几张。"""
+        """概览里说一句识别图片有几张：wiki 上没有的、wiki 被拦时用的副本，分开说。"""
         if not self.assets:
-            return "  备用地址上的识别图片：清单里没有"
-        total = sum(item.size for item in self.assets)
-        return f"  备用地址上的识别图片：{len(self.assets)} 张（{size_text(total)}），清单 {self.assets_path}"
+            return "  识别图片：清单里没有要放到备用地址的"
+        on_mirror = [item for item in self.assets if item.mirror]
+        copies = [item for item in self.assets if not item.mirror]
+        text = (f"  识别图片：wiki 上没有的 {len(on_mirror)} 张（{size_text(sum(i.size for i in on_mirror))}）、"
+                f"wiki 被拦时用的副本 {len(copies)} 张（{size_text(sum(i.size for i in copies))}），清单 {self.assets_path}")
+        return text
 
     def show_plan(self) -> None:
         z, fl, lz, notes, js = self.zip_item, self.files_item, self.latest_zip_item, self.notes_item, self.json_item
@@ -860,25 +883,31 @@ class Upload:
     def assets_plan(self) -> str:
         """整套流程里第 2 步的说明（一行：列表编号和步骤号对齐）。"""
         if not self.assets:
-            return "传备用地址上的识别图片：清单里没有放在备用地址上的图片"
+            return "传识别图片：清单里没有要放到备用地址的"
         listed = "、".join(f"{item.key}（{size_text(item.size)}）" for item in self.assets)
-        return (f"传备用地址上的识别图片（{len(self.assets)} 张）：{listed}；传完逐张从公开地址读回来，核对大小和 SHA-1")
+        return (f"传识别图片（{len(self.assets)} 张：wiki 上没有的 {sum(1 for i in self.assets if i.mirror)} 张、"
+                f"wiki 被拦时用的副本 {sum(1 for i in self.assets if not i.mirror)} 张）：{listed}；"
+                "传完逐张从公开地址读回来，核对大小和 SHA-1")
 
     def overview_assets(self) -> None:
-        """--assets-only 的概览：只说备用地址上的识别图片，不提发行包和 latest.json。"""
+        """--assets-only 的概览：只说识别图片，不提发行包和 latest.json。"""
         mode = "（试运行：只核对、只列出图片，不连 R2）" if self.args.dry_run else ""
-        self.say(f"{APP_NAME} 备用地址上的识别图片 → R2{mode}")
+        self.say(f"{APP_NAME} 识别图片 → R2{mode}")
         self.say(self.assets_line())
         self.say("  令牌文件：三项都在（内容不显示）")
 
     def show_assets_plan(self) -> None:
-        """--assets-only 的试运行：只列出要传的图片（键、大小）。"""
+        """--assets-only 的试运行：只列出要传的图片（键、大小），wiki 上没有的和 wiki 被拦时用的副本分开列。"""
         if not self.assets:
-            self.say("清单里没有放在备用地址上的图片，没有要传的。")
+            self.say("清单里没有要放到备用地址的图片，没有要传的。")
             return
-        self.say("要传的图片：")
-        for number, item in enumerate(self.assets, 1):
-            self.say(f"  {number}. {item.key}（{size_text(item.size)}）")
+        for label, chosen in (("wiki 上没有的图片", [i for i in self.assets if i.mirror]),
+                              ("wiki 被拦时用的副本", [i for i in self.assets if not i.mirror])):
+            if not chosen:
+                continue
+            self.say(f"{label}（{len(chosen)} 张）：")
+            for number, item in enumerate(chosen, 1):
+                self.say(f"  {number}. {item.key}（{size_text(item.size)}）")
 
     def overview_latest(self) -> None:
         """--assets-latest 的概览：最新清单的项数、角色数、序号，不提发行包和 latest.json。"""
@@ -969,16 +998,18 @@ class Upload:
         self.probe_range()
 
     def transfer_assets(self) -> None:
-        """第 2 步：传备用地址上的识别图片（--assets-only 只做这一步）。本地和清单在准备时就核对完了，这里先全部传上去，再逐张
-        从公开地址读回来核对大小和 SHA-1；传完核对不通过时，说明里写明哪几张已经传上去了。"""
+        """第 2 步：传识别图片（--assets-only 只做这一步）。本地和清单在准备时就核对完了，这里先全部传上去，再逐张从公开地址
+        读回来核对大小和 SHA-1；传完核对不通过时，说明里写明哪几张已经传上去了。"""
         if not self.assets:
-            self.begin(ASSET_STEP, "传备用地址上的识别图片：清单里没有放在备用地址上的图片")
+            self.begin(ASSET_STEP, "传识别图片：清单里没有要放到备用地址的")
             return
-        self.begin(ASSET_STEP, f"传备用地址上的识别图片（{len(self.assets)} 张，先全部传上去）")
+        on_mirror = sum(1 for item in self.assets if item.mirror)
+        self.begin(ASSET_STEP, f"传识别图片（{len(self.assets)} 张：wiki 上没有的 {on_mirror} 张、"
+                               f"wiki 被拦时用的副本 {len(self.assets) - on_mirror} 张，先全部传上去）")
         for item in self.assets:
             self.say(f"  {item.key}（{size_text(item.size)}）")
             self.put(item)
-        self.begin(ASSET_STEP, f"从公开地址读回备用地址上的识别图片，核对大小和 SHA-1（{len(self.assets)} 张）")
+        self.begin(ASSET_STEP, f"从公开地址读回识别图片，核对大小和 SHA-1（{len(self.assets)} 张）")
         for item in self.assets:
             self.verify_asset(item)
 
@@ -1219,13 +1250,15 @@ class Upload:
     def summary_assets(self) -> None:
         """--assets-only 的收尾。"""
         if not self.assets:
-            self.say("清单里没有放在备用地址上的图片，没有要传的。")
+            self.say("清单里没有要放到备用地址的图片，没有要传的。")
             return
         self.say("传了这几张：")
         for item in self.assets:
             self.say(f"  {item.key}  {item.size:,} 字节  SHA-1 {item.sha1}")
             self.say(f"      {self.public_url(item.key)}")
-        self.say(f"全部完成：{len(self.assets)} 张备用地址上的识别图片已经放到 R2 上。接下来在 GitHub 上建这一版的发布页，再照原来的"
+        on_mirror = sum(1 for item in self.assets if item.mirror)
+        self.say(f"全部完成：{len(self.assets)} 张识别图片（wiki 上没有的 {on_mirror} 张、wiki 被拦时用的副本 "
+                 f"{len(self.assets) - on_mirror} 张）已经放到 R2 上。接下来在 GitHub 上建这一版的发布页，再照原来的"
                  "流程运行一次（不带 --assets-only）")
 
     def summary_latest(self) -> None:
@@ -1262,11 +1295,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--notes", metavar="路径", help="这一版改了什么（UTF-8 纯文本），传成 notes/<版本>.txt")
     ap.add_argument("--no-auto", action="store_true", help="latest.json 的 auto 写 false：程序只提示、引导手动下载")
     ap.add_argument("--assets-only", action="store_true",
-                    help="只传备用地址上的识别图片：不核对 GitHub，不传发行包、文件清单、ACC-latest.zip、改动说明和 latest.json")
+                    help="只传识别图片：不核对 GitHub，不传发行包、文件清单、ACC-latest.zip、改动说明和 latest.json")
     ap.add_argument("--assets-latest", metavar="路径",
                     help="只传识别图片的最新清单（assets-latest.json）：不核对 GitHub，不传别的；和 --assets-only 不能一起用")
     ap.add_argument("--manifest", metavar="路径",
-                    help="识别图片的清单（默认 data\\assets_manifest.json），只取其中 mirror 为 true 的项")
+                    help="识别图片的清单（默认 data\\assets_manifest.json），每项的 backup 和 mirror 为 true 的项都要传")
     ap.add_argument("--assets-dir", metavar="路径",
                     help="本地图片所在的文件夹（默认项目根目录下的 assets）")
     ap.add_argument("--dry-run", action="store_true", help="试运行：只算、只打要做的事，不连 R2（照样核对 GitHub）")

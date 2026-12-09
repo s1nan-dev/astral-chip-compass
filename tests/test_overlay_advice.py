@@ -10,13 +10,13 @@ import re
 import unittest
 from types import SimpleNamespace
 from advisor import cli  # noqa: E402
-from advisor.data import load_db, LEVEL_NIGHTMARE  # noqa: E402
+from advisor.data import load_db, LEVEL_NIGHTMARE, _merge_players  # noqa: E402
 from advisor.engine import NEED_ORIGIN, ChipEval, Part, TierAhead, advise  # noqa: E402
 from advisor.pool import Teammate, State  # noqa: E402
 from advisor.session import Event  # noqa: E402
 from advisor.ui.text import advice_summary, reason_lines, breakdown_html, advice_text
 from advisor.ui.overlay_parts.app import UiSettings, OverlaySession
-from advisor.ui.text import reroll_conflict, part_pill, CAPTION_COLOR, lookahead_pill, tag_pill, reroll_info, DIM_COLOR, option_views, WARN_COLOR, reroll_reason, reason_pills, breakdown_rows, SUPERSEDED_LAST, reroll_pills, SHORT_LIMIT, ReasonPill, reroll_chance_hidden, rival_word, option_pills, CHAIN_PREMISE, best_chip, OK_COLOR, LOOKAHEAD_MIN, TIER_AHEAD_MIN, scheme_ahead, part_label  # noqa: E402
+from advisor.ui.text import reroll_conflict, part_pill, CAPTION_COLOR, lookahead_pill, tag_pill, reroll_info, DIM_COLOR, option_views, WARN_COLOR, reroll_reason, reason_pills, breakdown_rows, SUPERSEDED_LAST, reroll_pills, SHORT_LIMIT, ReasonPill, reroll_chance_hidden, rival_word, option_pills, CHAIN_PREMISE, best_chip, OK_COLOR, LOOKAHEAD_MIN, TIER_AHEAD_MIN, scheme_ahead, part_label, net_parts  # noqa: E402
 from tests import test_engine as engine_tests  # noqa: E402  10-03 实机局面（AlLiveReviewTest.OFFERS）
 from tests.test_engine import SCORE_WORDING  # noqa: E402  口语字样、计分用语（适配表理由的检查，界面文字同样适用）
 from tests.support.overlay_cases import frame, plain_html, score_marks, unreadable
@@ -365,7 +365,8 @@ class ScoreFreeDisplayTest(unittest.TestCase):
                         self.assertEqual(pill.text, e.lookahead_short or "前瞻")
                         self.assertEqual(pill.tip, e.lookahead_reason)
                     else:
-                        part = next(p for p in e.parts if p.reason == pill.tip)
+                        # 净效果相同的一加一减两条先合成一项（net_parts），标签取自合成的那一项
+                        part = next(p for _, p in net_parts(e.parts) if p.reason == pill.tip)
                         expected = part.short or (part.reason if len(part.reason) <= SHORT_LIMIT else part_label(part.label))
                         self.assertEqual(pill.text, expected)
         self.assertGreater(checked, 30)
@@ -667,19 +668,21 @@ class SeriesDisplayTest(unittest.TestCase):
         self.assertEqual([c.text for c in high.compare], ["比紫色多防御力 +1"])
 
     def test_inverted_pair_compares_with_top(self):
-        """倒挂（姬梦朝 0 星：被替代的夹心饼干-一般总分更高）：首推和「刷新」的比较对象都是可口（Advice.top），
-        刷新标签写「预计不如夹心饼干-可口」；被替代的筹码名悬停明细最后一行写「被紫色上位替代，不参与推荐度比较」，
-        不写「推荐度 0%」；诊断包写「—」、被哪一张替代、对比行和刷新概率的比较对象。只剩 1 次刷新（用掉的代价高）：
-        刷新的估值高过可口时首推刷新，就不是这里要看的情形（璐璐 0 星同一手牌，剩 1 次也首推刷新）。"""
-        # 内置分和前瞻都按原来的量：现在去掉内置分、前瞻打五折、刷新代价又降低，刷新会排在可口前面。
-        # 开套预判也关掉（标记筹码、美工刀会另有提前加分，两张夹心饼干的分差跟着变），这里只看同系列的倒挂
-        db = self.scaled(0.5)
-        rules = {k: dict(v) if isinstance(v, dict) else v for k, v in db.rules.items()}
-        rules["lookahead"]["weight"] = 1.0
-        rules["reroll_cost"]["gain"] = 18
-        rules["school_build"]["schools"] = []
-        db = dataclasses.replace(db, rules=rules)
-        adv, views = self.views(State(hero="姬梦朝", star=0, round=1, rerolls=1),
+        """倒挂（被替代的夹心饼干-一般总分更高）：首推和「刷新」的比较对象都是可口（Advice.top），刷新标签写「预计不如
+        夹心饼干-可口」；被替代的筹码名悬停明细最后一行写「被紫色上位替代，不参与推荐度比较」，不写「推荐度 0%」；
+        诊断包写「—」、被哪一张替代、对比行和刷新概率的比较对象。只剩 1 次刷新（用掉的代价高），刷新没有排到
+        可口前面时才是这里要看的情形。
+
+        倒挂由测试自己造出，不依赖角色的真实推荐规则：在资料库的副本里给璐璐加一段只用于这个测试的玩家思路规则
+        （一般 +60、可口 +20），两张的分值差 40 分，其余分项（难度、前瞻）的差合计只有几分，
+        角色的规则重做不会让这个局面失去倒挂。
+        """
+        ps = _merge_players("璐璐", [{"hero": "璐璐", "source": "攻略", "rule": [
+            {"chips": ["夹心饼干-一般"], "score": 60, "reason": "筹码方案：测试用的加分"},
+            {"chips": ["夹心饼干-可口"], "score": 20, "reason": "筹码方案：测试用的加分"},
+        ]}], self.fail)
+        db = dataclasses.replace(self.db, player_synergy={**self.db.player_synergy, "璐璐": ps})
+        adv, views = self.views(State(hero="璐璐", star=0, round=4, rerolls=1),
                                 ["夹心饼干-一般", "夹心饼干-可口", "标靶"], db=db)
         low, mid = adv.evals[0], adv.evals[1]
         self.assertGreater(low.total, mid.total)
@@ -1021,14 +1024,13 @@ class RerollConflictTest(unittest.TestCase):
         self.assertFalse(reroll_conflict(0.49, 0.1))
 
     def test_live_offer_conflict(self):
-        """10-03 第 4 次三选一（噩梦），刷新改为剩 3 次（对局里剩 4 次，之后约 4 次三选一、再多留 1 次，只剩 3 次都留着，
-        没有多出来的，见 test_live_game）：没有多出来的刷新时结论和概率方向矛盾，刷新只显示「预计不如友情徽章」「消耗 1 次刷新」；
-        推荐卡片上的其他文字（各选项的标签和悬停说明、筹码名的悬停明细）也不写这个概率；命令行和诊断包照旧写这个概率。
-        概率为 68%，与结论「不如」方向相反。"""
-        name = "友情徽章"
-        st, offer = live_offer("130412-4", difficulty_level=LEVEL_NIGHTMARE, rerolls=3)
+        """10-03 第 3 次三选一（对局里没有识别到难度、按困难及以上重算），刷新改为只剩 1 次：用掉这次刷新的代价高，
+        结论「预计不如摩托头盔-高级」，刷出更好的概率却有 77%，方向相反，刷新只显示「预计不如摩托头盔-高级」「消耗 1 次刷新」；
+        推荐卡片上的其他文字（各选项的标签和悬停说明、筹码名的悬停明细）也不写这个概率；命令行和诊断包照旧写这个概率。"""
+        name = "摩托头盔-高级"
+        st, offer = live_offer("130113-3", rerolls=1)
         adv = advise(self.db, st, offer)
-        self.assertEqual((best_chip(adv).chip.name, f"{adv.reroll.p_better:.0%}"), (name, "68%"))
+        self.assertEqual((best_chip(adv).chip.name, f"{adv.reroll.p_better:.0%}"), (name, "77%"))
         views = option_views(adv)
         reroll = next(v for v in views if v.reroll)
         self.assertEqual([(p.text, p.tone) for p in reroll.pills],
@@ -1039,16 +1041,15 @@ class RerollConflictTest(unittest.TestCase):
         card += "".join(plain_html(breakdown_html(e, best=e.chip.name == adv.best)) for e in adv.evals)
         for word in ("概率刷出", "出现优于", "概率为"):
             self.assertNotIn(word, card)
-        self.assertNotIn("68%", "".join(p.text + p.tip for p in reroll.pills))
-        want = "刷新后出现总分高于当前候选筹码最高总分的筹码的概率：68%"
+        self.assertNotIn("77%", "".join(p.text + p.tip for p in reroll.pills))
+        want = "刷新后出现总分高于当前候选筹码最高总分的筹码的概率：77%"
         self.assertIn(want, advice_text(self.db, Event("advice", advice=adv, state=st)))
-        self.assertIn("出现总分高于当前候选筹码最高总分的筹码的概率：68%", cli.render(self.db, adv))
+        self.assertIn("出现总分高于当前候选筹码最高总分的筹码的概率：77%", cli.render(self.db, adv))
 
     def test_live_game(self):
-        """10-03 那局 11 次三选一（噩梦）：除第 4、8、11 次以外都照常三条。这三次方向相反，只有两条。
-        第 4 次剩 4 次刷新、之后约 4 次三选一：每次留 1 次、再多留 1 次以防估少，4 次都留着，没有多出来的，结论不如
-        友情徽章，写结论和代价（同 test_live_offer_conflict）；第 8 次多出 2 次，结论不如银行卡-余额多、概率过半，写结论和
-        留几次；第 11 次首推刷新、结论优于缓冲盾牌、概率不到一半，写结论和留几次。第 9、10 次照常三条。"""
+        """10-03 那局 11 次三选一（噩梦）：新算法下这 11 次都不再方向相反，概率那条照常显示（第 9、10 次取整后写
+        「不到 1%」「超过 99%」）。方向相反时只显示两条的情形另用 test_live_offer_conflict 的 130113-3（只剩 1 次刷新、
+        按困难及以上重算）守。"""
         hidden = []
         for key in engine_tests.AlLiveReviewTest.OFFERS:
             st, offer = live_offer(key, difficulty_level=LEVEL_NIGHTMARE)
@@ -1059,19 +1060,16 @@ class RerollConflictTest(unittest.TestCase):
             else:
                 # 取整后为 0% / 100% 时写「不到 1%」「超过 99%」，这一局有几次是这样
                 self.assertRegex(reroll.pills[1].text, r"^(\d{1,2}%|不到 1%|超过 99%) 概率刷出优于.+的筹码$", key)
-            if key == "130412-4":
-                self.assertEqual([p.text for p in reroll.pills], ["预计不如友情徽章", "消耗 1 次刷新"])
-                self.assertEqual((adv.reroll.kept, adv.reroll.spare), (4, 0))
-        self.assertEqual(hidden, ["130412-4", "131934-8", "132328-11"])
+        self.assertEqual(hidden, [])
 
     def test_map_unknown_average(self):
-        """地图待识别时按候选地图取平均（10-03 第 4 次三选一，地图改为待识别，刷新改为剩 3 次）：方向相反同样不显示概率。"""
-        st, offer = live_offer("130412-4", map=None, rerolls=3)
+        """地图待识别时按候选地图取平均（10-03 第 3 次三选一，地图改为待识别，刷新改为只剩 1 次）：方向相反同样不显示概率。"""
+        st, offer = live_offer("130113-3", map=None, rerolls=1)
         adv = advise(self.db, st, offer)
         self.assertTrue(any(n.startswith("地图：待识别，按候选地图平均计算") for n in adv.notes), adv.notes)
         self.assertGreaterEqual(adv.reroll.p_better, 0.5)
         reroll = next(v for v in option_views(adv) if v.reroll)
-        self.assertEqual([p.text for p in reroll.pills], ["预计不如友情徽章", "消耗 1 次刷新"])
+        self.assertEqual([p.text for p in reroll.pills], ["预计不如摩托头盔-高级", "消耗 1 次刷新"])
 
 
 class OptionTooltipTeammatesTest(BehaviorBase):

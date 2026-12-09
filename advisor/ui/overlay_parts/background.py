@@ -511,7 +511,8 @@ class Background:
         下了也存不进，白下几百张图；标题栏下方常驻的「程序文件夹写不进」已经说明了，下载那一行不出现。预览图照不用下载时的
         做法画（存不进时留在内存里）。
         上一次运行时被站点防护拦下、还在冷却（下载模块的 cooldown）时也不下载：下载那一行写明几点几分自动接着下，到点再下
-        （_show_cooldown）；冷却期间后台识别照常进行，已下载的图片照常用。
+        （_show_cooldown）；冷却期间后台识别照常进行，已下载的图片照常用。其中用得上备用地址上的副本的（下载模块的
+        backup_ready）照样马上下（下载模块直接从备用地址下，不碰 wiki），下完其余的照旧等到点（_wait_cooldown）。
         还缺的图片按下载模块的 missing 算：个别下载失败、记了日期的图片当天不算（advisor/assets.py 模块说明「个别图片一直
         下不了」），只缺这几张时不下载、也不提示，明天启动时再下。
 
@@ -532,11 +533,39 @@ class Background:
         until = self._cooling_until()
         if until is not None and until > self.now():
             self._resume_at = until
+            early = self._backup_ready(self._dl_items)
+            if early:
+                # 冷却期间只下用得上备用地址上的副本的那几张（下载模块直接从备用地址下，不碰 wiki）；其余的下完以后照旧
+                # 等到点（download_finished → _wait_cooldown）
+                self._dl_items = early
+                self.assets_state = None  # 不是冷却期间点「重试」：start_download 照 _dl_items 下，不换成 missing
+                self.start_download()
+                return True
             self._show_cooldown(len(self._dl_items), 0)
             if previews:
                 self._refresh_previews(PREVIEW_DELAY_MS)
             return False
         self.start_download()
+        return True
+
+    def _backup_ready(self, items) -> list:
+        """items 里用得上备用地址上的副本的（下载模块的 backup_ready：被站点防护拦下的冷却期间照样能下）；下载模块没有这个
+        接口、出错、交回的不是清单时为空。"""
+        ready = self.services().call("assets", "backup_ready", list(items), default=None)
+        return list(ready) if isinstance(ready, (list, tuple)) else []
+
+    def _wait_cooldown(self, n_ok: int) -> bool:
+        """这一轮没有暂停的、也没有失败的，wiki 却还在冷却（冷却期间只下了用得上副本的那几张）、仍缺图片（下载模块的
+        missing：不能从备用地址下的）：下载那一行照旧写明几点几分自动接着下其余几张、排好到点接着下。返回是不是这样。"""
+        until = self._cooling_until()
+        if until is None or until <= self.now():
+            return False
+        items = self.services().call("assets", "missing", default=None)
+        if not isinstance(items, (list, tuple)) or not items:
+            return False
+        self._dl_items = list(items)
+        self._resume_at = until
+        self._show_cooldown(len(items), n_ok)
         return True
 
     # ---- 识别图片的最新清单：跟着检查更新取，取到更新的一份以后查缺图、下载
@@ -599,7 +628,7 @@ class Background:
         """照合好的清单（下载模块的 missing 已经算进最新清单）再查一次缺的，照下载那一行现在的状态：
         - 没有那一行：同启动时（check_assets，不另画预览图）：缺图就下载（要下的多时暂停识别），冷却中写明几点接着下；
         - 冷却中（blocked）：不绕过冷却，到点照常接着下（_resume_due → start_download 照 missing 下，新的图片也在里面）；
-          只把那一行「其余 N 张」改成现在还缺的张数；
+          只把那一行「其余 N 张」改成现在还缺的张数；里面有用得上备用地址上的副本的，同启动时（_begin）先下这几张；
         - 失败那一行（failed）：上一轮下过的那几张不自动再下（照旧等「重试」、隔天、下次启动，同现在），只下上一轮没有的
           （最新清单新带来的）；没有这样的就不动那一行。下的这一轮不是点「重试」，不去近期不再自动下载的记号。"""
         if os.environ.get(NO_DOWNLOAD_ENV) == "1":
@@ -611,6 +640,9 @@ class Background:
         if state == "blocked":
             items = self.services().call("assets", "missing", default=None)
             if isinstance(items, (list, tuple)) and len(self.assets_state) > 1 and items:
+                if self._backup_ready(items) and not self.assets_unwritable():
+                    self._begin(items, previews=False)  # 用得上备用地址上的副本的冷却期间照样下（同启动时）
+                    return
                 self._dl_items = list(items)
                 self.assets_state = ("blocked", len(items), *self.assets_state[2:])
                 self.refresh()
@@ -696,7 +728,10 @@ class Background:
         self._resume_seq += 1  # 排着的「到点接着下」作废：现在就下
         items = self._preview_first(items)
         self._downloading = True
-        if self._cooldown() is not None:
+        until = self._cooling_until()
+        # 冷却期间要下的都用得上备用地址上的副本：下载模块照平时的速度从备用地址下，按平时的下载算（不是被拒绝过以后的慢速）
+        spare = until is not None and until > self.now() and len(self._backup_ready(items)) == len(items)
+        if self._cooldown() is not None and not spare:
             self._dl_mode = "slow"
         else:
             self._dl_mode = "paused" if len(items) > DOWNLOAD_PAUSE_OVER else "few"
@@ -857,6 +892,8 @@ class Background:
             writes = self.count_write_errors(reasons)
             self.assets_state = ("failed", n_failed, count(ok), self.failure_kind(failed, n_failed, writes))
             self.log_failures(reasons, n_failed, writes, later=self.deferred_count(failed))
+        elif self._wait_cooldown(count(ok)):
+            pass  # 冷却期间从备用地址下好了能下的，其余的照旧到点再下
         else:
             self.assets_state = None
             self.flash(lang.t(f"{DOWNLOAD_DONE}（{count(ok)} 张）"))

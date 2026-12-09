@@ -46,19 +46,19 @@ class AfterPickClassesTest(unittest.TestCase):
         adv = advise(db, self.st, OFFER)
         sword = adv.evals[2]
         combo = next(p for p in sword.parts if p.origin == "school_build")
-        self.assertEqual(combo.short, "之后获得配套筹码 56%")
-        self.assertAlmostEqual(sword.total, 8.54, places=2)
+        self.assertEqual(combo.short, "之后获得配套筹码 47%")
+        self.assertAlmostEqual(sword.total, 7.79, places=2)
         self.assertEqual(adv.best, "友情徽章")
-        # 剩 4 次刷新、之后约 2.5 次三选一：按 3 次留、再多留 1 次以防估少，4 次都留着，没有多出来的，刷新按公式扣代价（3%）
-        self.assertEqual((adv.reroll.kept, adv.reroll.spare), (4, 0))
+        # 剩 4 次刷新、之后约 1.9 次三选一：按 2 次留、再多留 1 次以防估少，多出来的 1 次不计代价
+        self.assertEqual((adv.reroll.kept, adv.reroll.spare), (3, 1))
         self.assertEqual(shown_percent_texts(adv), {0: "96%", 1: "<1%", 2: "1%", -1: "3%"})
         # 标签分按现在的职业算时，电磁炮够不到推荐线，不算进配套筹码
         with mock.patch.object(parts, "_classes_with", lambda sc, owned: sc.classes):
             old = advise(db, self.st, OFFER)
         before = next(p for p in old.evals[2].parts if p.origin == "school_build")
-        self.assertEqual(before.short, "之后获得配套筹码 44%")
-        # 两份资料的其余分项相同：标签分按现在的职业算时少 0.85 左右（总分还随其他筹码的分项小幅变动）
-        self.assertAlmostEqual(sword.total - old.evals[2].total, 0.85, delta=0.02)
+        self.assertEqual(before.short, "之后获得配套筹码 35%")
+        # 两份资料的其余分项相同：标签分按现在的职业算时少 0.89 左右（总分还随其他筹码的分项小幅变动）
+        self.assertAlmostEqual(sword.total - old.evals[2].total, 0.89, delta=0.02)
         self.assertEqual((old.best, shown_percent_texts(old)), (adv.best, shown_percent_texts(adv)))
 
 

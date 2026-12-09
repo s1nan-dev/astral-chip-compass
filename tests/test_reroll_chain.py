@@ -263,9 +263,9 @@ class SpareRerollTest(Base):
 
     def test_split(self):
         # 留下的 = min(剩余刷新, ⌈之后的三选一次数⌉ + 1)（之后没有三选一时 0），多出来的 = 剩余刷新 − 留下的。
-        # 魔法学院进度上限 16：第 12、13 轮按第 13 轮收窄到 1/3、0 次以后，3 星的下限是 0.2 ×（H + 0.5）= 0.4、0.3 次；
-        # 第 16 轮到了进度上限，之后没有三选一
-        for rnd, rerolls, picks, kept in ((11, 4, 0.67, 2), (12, 4, 0.4, 2), (13, 4, 0.3, 2), (16, 4, 0.0, 0),
+        # 魔法学院进度上限 16：第 11 轮按 end_round 收窄到 0 次以后，3 星的下限是 0.2 ×（H + 0.5）= 0.5 次；第 12、13 轮
+        # 是 0.4、0.3 次；第 16 轮到了进度上限，之后没有三选一
+        for rnd, rerolls, picks, kept in ((11, 4, 0.5, 2), (12, 4, 0.4, 2), (13, 4, 0.3, 2), (16, 4, 0.0, 0),
                                           (12, 1, 0.4, 1), (12, 2, 0.4, 2), (12, 0, 0.4, 0)):
             sc = Scorer(self.db, State(**{**self.RIN, "round": rnd, "rerolls": rerolls}))
             with self.subTest(round=rnd, rerolls=rerolls):
@@ -281,7 +281,7 @@ class SpareRerollTest(Base):
             self.assertEqual(Scorer(self.db, State(hero="凛", rerolls=3)).reroll_split(), (0, 3))
 
     def test_rin_example(self):
-        # 凛 3 星、读到 4 次刷新：第 11～13 轮（之后约 0.67、0.4、0.3 次三选一）留 2 次（1 次 + 多留 1 次）、多出 2 次连着刷，
+        # 凛 3 星、读到 4 次刷新：第 11～13 轮（之后约 0.5、0.4、0.3 次三选一）留 2 次（1 次 + 多留 1 次）、多出 2 次连着刷，
         # 第 16 轮（到了进度上限，之后没有）4 次都能用
         out = {}
         for rnd in (11, 12, 13, 16):
@@ -373,14 +373,14 @@ class EndlessCycleRerollsTest(Base):
         self.assertEqual(parts._endless_rerolls(sc, sc.st.map), self.old_model(sc))
 
     def test_spare_values_chain_gain(self):
-        # 2 星第 7 轮、剩 4 次（之后约 3 次三选一：按 3 次留、再多留 1 次，留 4 次）：加上以后 7 次，第 5～7 次多出来。
-        # 下一次三选一时之后约 2 次、留 3 次，它们是多出来的第 2～4 次：值 C(2) − C(1)、C(3) − C(2)、C(4) − C(3)，
+        # 2 星第 7 轮、剩 4 次（之后约 2.6 次三选一：按 3 次留、再多留 1 次，留 4 次）：加上以后 7 次，第 5～7 次多出来。
+        # 下一次三选一时之后约 2.2 次、留 4 次，它们是多出来的第 2～4 次：值 C(2) − C(1)、C(3) − C(2)、C(4) − C(3)，
         # C 按下一次三选一（升到 3 星的那次）刷新后的分布、拿了循环往复以后的筹码池、各筹码不含前瞻的分值递推
         from advisor.engine import parts
         from advisor.engine.context import next_sources, reroll_keep
         st = State(**self.AL, star=2, round=7, rerolls=4)
         sc = Scorer(self.db, st)
-        self.assertAlmostEqual(sc.picks.total, 3.0)
+        self.assertAlmostEqual(sc.picks.total, 2.6)
         self.assertEqual(reroll_keep(sc, 7), 4)
         m = st.map
         after = (*sc.known_owned, "循环往复")
@@ -446,12 +446,12 @@ class EndlessCycleRerollsTest(Base):
 
     def test_capped_at_old_model(self):
         # 多出来的每一次不超过原来的模型给那一次的值，只往下调。凛 3 星第 9 轮（魔法学院，已有标靶、标记喷罐、大背包、
-        # 缓冲盾牌）读到 2 次刷新、之后约 1.33 次三选一（留 3 次）：加上的第 1 次在留下的以内，第 2、3 次多出来；凛刷新后的
-        # 分布好，多连刷一次的提升比原来的模型给这两次的值都高，封顶以后三次合计就是原来的模型
+        # 缓冲盾牌）读到 2 次刷新、之后约 0.8 次三选一（留 2 次）：加上的第 1 次在留下的以内，第 2、3 次多出来；凛刷新后的
+        # 分布好，多连刷一次的提升比原来的模型给这两次的值都高，封顶以后两次合计就是原来的模型
         from advisor.engine import parts
         st = State(hero="凛", star=3, round=9, map="魔法学院", owned=("标靶", "标记喷罐", "大背包", "缓冲盾牌"), rerolls=2)
         sc = Scorer(self.db, st)
-        self.assertAlmostEqual(sc.picks.total, 4 / 3)
+        self.assertAlmostEqual(sc.picks.total, 0.8)
         for q in (4, 5):
             with self.subTest(q=q):
                 self.assertGreater(parts._endless_chain_gain(sc, q, st.map), self.old_one(sc, q))

@@ -10,6 +10,8 @@ A. 规矩（FastReadTest、FastNameTest、LayoutTest）：在合成的画面上�
 B. 真样本（FastSampleTest）：samples 里几张三选一截图（四种窗口大小，有没有刷新按钮、全队三选一、名字两头连着别的字的），
    真的文字识别：同一张上快读和完整读逐项相同；同一窗口大小下拿另一张记的位置读也相同；画面大小不同、不是三选一的画面、
    位置整体偏了几十像素时退回，或读出和完整读法相同的结果，不会读出别的。样本不随仓库发布，缺了就跳过。
+C. 竞争界面（ContendTest）：标题和三选一一样、下面四个金色圆环的转变方向界面不当三选一（合成画面，真的圆环取样），完整读法
+   在 info 里填 contend；拿三选一记下的位置快读它时交回原因、退回完整读法。
 """
 from __future__ import annotations
 
@@ -364,6 +366,97 @@ class NarrowLayoutTest(FastCase):
         self.assertEqual(spots["name1"].box[0], round(self.geo.tx - 0.38 * self.geo.unit))
         fast, why = self.fast(layout, self.texts())
         self.assertEqual(why, "")
+
+
+# ------------------------------------------------------------------ C. 选转变方向的竞争界面（合成画面）
+
+GOLD = (0, 170, 255)  # BGR，色相约 20：圆环取样认成金
+
+
+class ContendTest(unittest.TestCase):
+    """C：异变图书馆选「未解的形态」转变方向的界面，标题和三选一一样，下面是四个金色圆环。画上真的圆环、用真的圆环取样
+    （_ring_rarity），只把文字识别换成假的：四个圆环都在、或被气泡盖住一个时不当三选一；只剩两个时照旧当三选一；
+    三选一自己的三个金色圆环不会被当成竞争界面。"""
+
+    geo = Geo()
+
+    def canvas(self, rings) -> np.ndarray:
+        img = np.full((self.geo.h, self.geo.w, 3), 30, np.uint8)
+        u = self.geo.unit
+        for x, y in rings:
+            cv2.circle(img, (round(x), round(y)), round(0.245 * u), GOLD, max(2, round(0.06 * u)))
+        return img
+
+    def contend_rings(self, keep=(0, 1, 2, 3)):
+        u, g = self.geo.unit, self.geo
+        dx = (-1.44, -0.48, 0.48, 1.44)
+        return [(g.tx + dx[i] * u, g.ty + 0.834 * u) for i in keep]
+
+    def read(self, img, lines):
+        with mock.patch.object(chip_select, "_ocr_lines", return_value=lines):
+            return read_chip_select(img, DB, info={})
+
+    def test_four_rings_not_select(self):
+        lines = [Line(TITLE, self.geo.tx, self.geo.ty, TITLE_WIDTH_U * self.geo.unit, 0.12 * self.geo.unit)]
+        for keep in ((0, 1, 2, 3), (0, 1, 3), (1, 2, 3)):
+            with self.subTest(keep=keep):
+                img = self.canvas(self.contend_rings(keep))
+                self.assertTrue(chip_select.is_contend_screen(img, self.geo.tx, self.geo.ty, self.geo.unit))
+                self.assertIsNone(self.read(img, lines))
+
+    def test_contend_flag_in_info(self):
+        """认出竞争界面时完整读法在 info 里填 contend（识别流程据此交给记账的竞争界面那一路）；三选一、只剩两个圆环时不填。"""
+        title = [Line(TITLE, self.geo.tx, self.geo.ty, TITLE_WIDTH_U * self.geo.unit, 0.12 * self.geo.unit)]
+        u, g = self.geo.unit, self.geo
+        cases = (
+            ("四个圆环", self.canvas(self.contend_rings()), title, True),
+            ("盖住一个", self.canvas(self.contend_rings((0, 2, 3))), title, True),
+            ("只剩两个", self.canvas(self.contend_rings((0, 3))), full_lines(self.geo), False),
+            ("三选一", self.canvas([(g.tx + i * u, g.ty + (0.24 + 0.403) * u) for i in (-1, 0, 1)]),
+             full_lines(self.geo), False),
+        )
+        for name, img, lines, want in cases:
+            with self.subTest(case=name):
+                info: dict = {}
+                with mock.patch.object(chip_select, "_ocr_lines", return_value=lines):
+                    seen = read_chip_select(img, DB, info=info)
+                self.assertEqual(bool(info.get("contend")), want)
+                self.assertEqual(seen is None, want)
+
+    def test_fast_read_falls_back_on_contend(self):
+        """竞争界面上拿三选一记下的位置快读：三个名字那几块认不出筹码名（四张牌的位置和三选一的三栏错开），交回原因、
+        不读出结果，调用方退回完整读法，由完整读法认出竞争界面。"""
+        g, u = self.geo, self.geo.unit
+        select_img = self.canvas([(g.tx + i * u, g.ty + (0.24 + 0.403) * u) for i in (-1, 0, 1)])
+        info: dict = {}
+        with mock.patch.object(chip_select, "_ocr_lines", return_value=full_lines(g, ["标靶", "大背包", "缓冲盾牌"])), \
+                mock.patch.object(chip_select, "_ring_rarity",
+                                  side_effect=lambda img, cx, cy, r: DB.chips[("标靶", "大背包", "缓冲盾牌")[
+                                      round((cx - g.tx) / u) + 1]].rarity):
+            seen = read_chip_select(select_img, DB, info=info)
+        self.assertIsNotNone(seen)
+        layout = select_layout(select_img.shape, seen, info["lines"])
+        self.assertIsNotNone(layout)
+        contend = self.canvas(self.contend_rings())
+        texts = {"title": TITLE, "prob": PROB, "button": "刷新", "count": "×3"}
+        with mock.patch.object(chip_select, "_recognize_crops",
+                               side_effect=lambda crops: [(texts.get(s.kind, ""), 0.99) for s in layout.spots]):
+            got = read_chip_select_fast(contend, DB, layout)
+        self.assertIsNone(got[0])
+
+    def test_two_rings_still_select(self):
+        img = self.canvas(self.contend_rings((0, 3)))
+        self.assertFalse(chip_select.is_contend_screen(img, self.geo.tx, self.geo.ty, self.geo.unit))
+        self.assertIsNotNone(self.read(img, full_lines(self.geo)))
+
+    def test_select_rings_not_contend(self):
+        """三选一的三个圆环（中心在标题中心和左右 1 U、筹码名下方 0.403 U）都是金色时照旧是三选一。"""
+        u, g = self.geo.unit, self.geo
+        img = self.canvas([(g.tx + i * u, g.ty + (0.24 + 0.403) * u) for i in (-1, 0, 1)])
+        self.assertFalse(chip_select.is_contend_screen(img, g.tx, g.ty, u))
+        seen = self.read(img, full_lines(self.geo))
+        self.assertIsNotNone(seen)
+        self.assertEqual(seen.rarity, ["金", "金", "金"])
 
 
 # ------------------------------------------------------------------ B. 真样本

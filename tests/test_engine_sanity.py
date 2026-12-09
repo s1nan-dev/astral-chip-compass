@@ -260,7 +260,7 @@ class FuzzTest(Base):
         # 随机局面确实覆盖了要测的各个维度（改了种子或生成方法以后，这条保证覆盖面没有缩水）
         states = [st for _, st, _, _ in self.cases]
         self.assertEqual({st.hero for st in states}, set(self.db.heroes))
-        self.assertEqual(len(self.db.heroes), 36)
+        self.assertEqual(len(self.db.heroes), 38)
         self.assertEqual({st.star for st in states}, {0, 1, 2, 3})
         counts = {len(st.owned) for st in states}
         self.assertTrue({0, 10} <= counts and len(counts) >= 8, counts)

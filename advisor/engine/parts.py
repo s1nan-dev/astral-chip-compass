@@ -22,7 +22,7 @@ from .chances import (HEAL_ADVANCE_ORIGIN, HEAL_ADVANCE_REASON, HEAL_ADVANCE_SHO
                       HEAL_DISCOUNT_REASON, HEAL_DISCOUNT_SHORT, has_heal_source, heal_chance, heal_knife, knife_chance,
                       knife_school_bonus, layer_value, partner_chance)
 from .context import (harmonic, hero_classes, keep_count, next_sources, pool_and_dists, reroll_keep,
-                      reward_rounds_left, task_tiers)
+                      rewards_ahead, rounds_ahead, task_tiers)
 
 if TYPE_CHECKING:
     from .scorer import Scorer
@@ -41,6 +41,10 @@ EXEMPT_OWNED_NOTE = "已持有「{chip}」，{why}，折算幅度减半"
 # 收入折算的整句里，较晚获得的银行卡（rules.toml [income] late）接的一句：{round} 是从第几轮起。经济型角色（[income]
 # economy_trait）不再减半，也不接这一句
 LATE_INCOME_NOTE = "第 {round} 轮起获得，星币兑现较晚，收入再减半"
+# 收入折算的整句里，剩余兑现次数的两句：{count} 是预计的次数、轮数（一位小数）。一局没有固定的结束轮次，按各轮打得到的
+# 比例估（rules.toml [picks] reach），所以不是整数
+INCOME_REWARDS_NOTE = "照一局通常的长度估，之后约还有 {count} 次轮次奖励"
+INCOME_ROUNDS_NOTE = "照一局通常的长度估，之后约还有 {count} 轮"
 # 难度名是极限时（rules.toml [extreme]）「难度」分项的短句；整句按筹码写在 rules.toml [extreme] reasons
 EXTREME_SHORT = "难度：极限"
 # 要尽量保住推荐流派（适配表 [[hero]] 的 keep_schools、keep_schools_penalty，rules.toml [synergy] keep_schools）：选择后
@@ -101,7 +105,7 @@ class Part:
     「大数据」（origin 为 data.BIGDATA_ORIGIN，全体的和角色的两层每条各一项）只计分，悬浮窗上不显示（ui.text 跳过），
     命令行和诊断包照写。
     origin 是内部记录（规则来自哪个特性、哪条组合规则、玩家思路的来源），不显示。
-    short 是推荐卡片理由标签上的短句（例如「收入剩余 14 轮」）；
+    short 是推荐卡片理由标签上的短句（例如「收入约剩 3 轮」）；
     为空时界面按 reason 的长度决定：不超过 SHORT_LIMIT 个字照写，超过时写分项名。整句 reason 不受影响（悬停、命令行、诊断包照用）。
     悬浮窗上不写分值，分值只出现在命令行和诊断包里。
     net 是净效果的短句（适配表扣分规则的 net，_auto_parts）：同一筹码的一条加分、一条扣分说的是同一个效果时，两项记同一个
@@ -841,10 +845,10 @@ def _extreme_parts(sc: Scorer, name: str) -> list[Part]:
 @dataclass(frozen=True)
 class IncomeCut:
     """收入折算（_income）：part 是「收入折算」那一项；cut 是扣掉的比例 = 扣分 ÷ 折算的对象（这个筹码的正分，不含成长分，
-    也不含必选的分，同 income_part 的口径），0～1；left_cut 是其中只按剩下几次兑现折算的那一层扣掉的比例（星光、星币按剩余
-    轮次或进度折算的系数，不含满 3 星后的 after_max_star、晚拿银行卡的 late_factor；轮次未知时没有这一层，为 0），按方案排
-    先后时收入降档按它判断（scheme_rank.demotion）；brief 是剩下多少兑现机会的短说法（「星光只剩 1 次兑现」「收入只剩
-    3 轮」，一次都不剩时「星光不再兑现」「收入不再兑现」），收入降档的理由标签用；轮次未知时不降档、用不到，为空。"""
+    也不含必选的分，同 income_part 的口径），0～1；left_cut 是其中只按剩下几次兑现折算的那一层扣掉的比例（星光、星币按之后
+    预计还有的轮次奖励次数、轮数折算的系数，不含满 3 星后的 after_max_star、晚拿银行卡的 late_factor；轮次未知时没有这一层，为 0），按方案排
+    先后时收入降档按它判断（scheme_rank.demotion）；brief 是剩下多少兑现机会的短说法（「星光只剩约 1 次兑现」「收入只剩
+    约 3 轮」，一次都不剩时「星光不再兑现」「收入不再兑现」），收入降档的理由标签用；轮次未知时不降档、用不到，为空。"""
 
     part: Part
     cut: float
@@ -867,11 +871,12 @@ def income_cut(sc: Scorer, chip: Chip, parts: list[Part], rnd: int | None, owned
 def _income(sc: Scorer, chip: Chip, parts: list[Part], rnd: int | None, owned=frozenset()) -> IncomeCut | None:
     """收入类筹码按剩余兑现次数折算（越晚拿到，能兑现的次数越少）。
 
-    - 星光收入：每逢第 3 轮按星光层数发放星币，按「到进度上限前剩余的轮次奖励次数 ÷ 第 1 轮时的次数」折算。
-    - 星币收入：按「到进度上限前剩余的轮次 ÷ 第 1 轮时的轮次」折算。
+    - 星光收入：每逢第 3 轮按星光层数发放星币，按「之后预计还有的轮次奖励次数 ÷ 第 1 轮时的次数」折算
+      （context.rewards_ahead：各轮按打得到的比例计，见 rules.toml [picks] reach）。
+    - 星币收入：按「之后预计还能打的轮数 ÷ 第 1 轮时的轮数」折算（context.rounds_ahead）。
     - 分子（剩下的）按进度条折算后的上限算（sc.cap：读到当前格时为 当前轮次 +（进度上限 − 当前格），进度比轮次走得快时
       剩下的更少）；分母（第 1 轮时的）是整局的参照，固定按进度上限本身算（sc.cap_shown），不跟着当前格变。
-      没读到当前格、或当前格等于轮次时两者相同。
+      没读到当前格、或当前格等于轮次时两者相同。折算出的次数、轮数不是整数。
     - 自己满 3 星后，非经济型角色的收入再乘 after_max_star（星币不再用于升星）。
     折算的对象是这个筹码的正分（不含成长分，成长分本身已按轮次取消；也不含默认推荐给必选筹码的分：
     必选是对这个筹码的整体判断，不随剩余的兑现次数变；大数据那一项同理不含）乘以收入占比（rules.toml [income]）。
@@ -880,8 +885,8 @@ def _income(sc: Scorer, chip: Chip, parts: list[Part], rnd: int | None, owned=fr
     [income] late 里的筹码（银行卡）在那一轮及以后获得时，两种折算系数再乘 late_factor（整句接 LATE_INCOME_NOTE）；
     经济型角色（带 economy_trait 特性）不乘这一层，只按剩余兑现次数折算：星币多用于转账给队友，晚到的星币照样
     转得出去，和满 3 星后不再减半同一个理由。
-    另记只按剩余兑现次数那一层扣掉的比例（IncomeCut.left_cut，收入降档按它判断）：星光、星币占比 ×（1 − 按剩余轮次或进度
-    折算的系数），不乘 late_factor、after_max_star；轮次未知时为 0。
+    另记只按剩余兑现次数那一层扣掉的比例（IncomeCut.left_cut，收入降档按它判断）：星光、星币占比 ×（1 − 按之后预计还有的
+    轮次奖励次数或轮数折算的系数），不乘 late_factor、after_max_star；轮次未知时为 0。
     parts 是前面已经算好的分项（按 _build_parts 的先后），owned 是计算这一项时的已有筹码（_build_parts 的 owned_set）。
     """
     cfg = sc.db.rules["income"]
@@ -905,20 +910,23 @@ def _income(sc: Scorer, chip: Chip, parts: list[Part], rnd: int | None, owned=fr
         return None
     cap = sc.cap
     f_star = f_coin = 1.0
+    left = rest = 0.0
     bits = []
     if rnd is not None:
         every = cfg["reward_every"]
-        ref = reward_rounds_left(1, sc.cap_shown, every)
-        left = reward_rounds_left(rnd, cap, every)
-        f_star = left / ref if ref else 0.0
-        f_coin = max(0, cap - rnd) / max(1, sc.cap_shown - 1)
+        ref = rewards_ahead(sc.db, 1, sc.cap_shown, every)
+        left = rewards_ahead(sc.db, rnd, cap, every)
+        f_star = min(1.0, left / ref) if ref else 0.0
+        ref = rounds_ahead(sc.db, 1, sc.cap_shown)
+        rest = rounds_ahead(sc.db, rnd, cap)
+        f_coin = min(1.0, rest / ref) if ref else 0.0
     # 只按剩下几次兑现折算的那一层（收入降档按它判断，IncomeCut.left_cut）：下面的 late_factor、after_max_star 不算进去
     left_cut = star_share * (1 - f_star) + coin_share * (1 - f_coin)
     if rnd is not None:
         if star_share:
-            bits.append(f"到进度上限（{sc.cap_shown}）前还有 {left} 次轮次奖励")
+            bits.append(INCOME_REWARDS_NOTE.format(count=f"{left:.1f}"))
         if coin_share:
-            bits.append(f"到进度上限（{sc.cap_shown}）前还有 {max(0, cap - rnd)} 轮")
+            bits.append(INCOME_ROUNDS_NOTE.format(count=f"{rest:.1f}"))
         # 较晚获得的银行卡（[income] late）：在按剩余兑现次数的折算之上，收入部分再乘 late_factor；经济型角色不乘
         late = (cfg.get("late") or {}).get(chip.name)
         if late is not None and rnd >= late and not economy:
@@ -938,15 +946,18 @@ def _income(sc: Scorer, chip: Chip, parts: list[Part], rnd: int | None, owned=fr
     kind = "星光和星币收入" if star_share and coin_share else "星光收入" if star_share else "星币收入"
     # 轮次未知时只有「满 3 星」一项，不按剩余兑现次数算
     head = f"{kind}按剩余兑现次数折算：" if rnd is not None else f"{kind}折算："
-    # 理由标签的短句只写最关键的一个数：剩余轮次（有星币收入时）或剩余的轮次奖励次数；brief 是同一个数的「只剩」说法，
+    # 理由标签的短句只写最关键的一个数：之后预计还有的轮数（有星币收入时）或轮次奖励次数；brief 是同一个数的「只剩」说法，
     # 一次都不剩时写「不再兑现」。轮次未知时没有剩余兑现那一层、不会降档，brief 用不到
+    # 预计的轮数、次数不是整数，短句里四舍五入成整数（不到半次、半轮的写「不再兑现」）。从整句里写的那个一位小数取整，
+    # 不从原数取：原数是 2.46 时整句写 2.5，短句跟着写 3，不写 2
     if rnd is None:
         short, brief = "星币不再用于升星", ""
     elif coin_share:
-        rest = max(0, cap - rnd)
-        short, brief = f"收入剩余 {rest} 轮", f"收入只剩 {rest} 轮" if rest else "收入不再兑现"
+        n = int(float(f"{rest:.1f}") + 0.5)
+        short, brief = f"收入约剩 {n} 轮", f"收入只剩约 {n} 轮" if n else "收入不再兑现"
     else:
-        short, brief = f"星光剩余 {left} 次兑现", f"星光只剩 {left} 次兑现" if left else "星光不再兑现"
+        n = int(float(f"{left:.1f}") + 0.5)
+        short, brief = f"星光约剩 {n} 次兑现", f"星光只剩约 {n} 次兑现" if n else "星光不再兑现"
     return IncomeCut(Part("收入折算", -loss, head + "；".join(bits), "income", short), loss / base, brief, left_cut)
 
 

@@ -31,6 +31,8 @@
   --feedback-done 原因   配合 --picked：点了「未选择首推的原因」里的这个原因
   --paused              游戏窗口最小化：识别已暂停
   --hero-needed         三选一出现了，但角色待识别：推荐暂停，请选角色
+  --contend             异变图书馆选「未解的形态」转变方向的竞争界面：四个方向的推荐（配 --idle --auto-hero 看有推荐的样子，
+                        不写 --auto-hero 时角色待识别、只列四个方向；三选一显示着时先按关掉处理）
   --hero 角色 / --owned 筹码,筹码  另写角色、已有筹码（--all 的各状态里用）
   --newgame-undo 依据    判定为新的一局，可撤销
   --panel-prompt        请打开「查看筹码」面板
@@ -214,10 +216,10 @@ SCENARIOS = [
     ("29_unreadable", f"{GAME} {R9} --unreadable 2"),
     ("30_hover", f"{GAME} {R10} --hover 3"),
     # 理由标签上只写要点和分值（整句太长，一排标签挤在一起不好看），悬停显示整句：前瞻、收入折算。
-    # 收入折算用美咲画（小猪存钱罐「收入剩余 14 轮」）：
+    # 收入折算用美咲画（小猪存钱罐「收入约剩 3 轮」）：
     # 凛的小猪存钱罐按默认推荐的条件规则「凛不缺星币」计算，没有收入折算的标签
     ("30b_hover_reason", f"{GAME} {R9} --hover-reason 前瞻"),
-    ("30c_hover_reason_income", "--hero 美咲 --auto-hero --round 3 --map 异变图书馆 --hover-reason 收入剩余"),
+    ("30c_hover_reason_income", "--hero 美咲 --auto-hero --round 3 --map 异变图书馆 --hover-reason 收入约剩"),
     ("31_about", "--idle --about"),
     ("32_ingame_live", f"{GAME} {R9} --in-game {MISAKI_R9} --scale 1.0"),
     ("33_ingame_one_line", "--idle --auto-hero --round 3 --map 异变图书馆 --in-game {hud}"),
@@ -458,6 +460,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--feedback-done")
     ap.add_argument("--paused", action="store_true")
     ap.add_argument("--hero-needed", action="store_true")
+    ap.add_argument("--contend", action="store_true")
     ap.add_argument("--newgame-undo")
     ap.add_argument("--panel-prompt", action="store_true")
     ap.add_argument("--owned-unknown", action="store_true")
@@ -888,6 +891,17 @@ def build(args, db, read=None, show: bool | None = None) -> Built:
             window.handle(Event("idle"))
     if args.feedback_done:
         window.advice.submit_feedback(args.feedback_done)
+    if args.contend:
+        # 选转变方向的竞争界面：三选一显示着时先按关掉处理（Session 等三选一关掉才给），再交给竞争界面那一路
+        for _ in range(5):
+            if not session.select.visible:
+                break
+            ev = session.on_frame(None)
+            if ev is not None:
+                window.handle(ev)
+        event = session.on_contend()
+        if event is not None:
+            window.handle(event)
     if args.game_over:
         # 读到对局外的画面（结算画面等）：Session 判定本局已结束，事件照 FrameProcessor 的顺序交给悬浮窗
         ev = session.on_out_of_game(out_of_game(args.game_over, db))

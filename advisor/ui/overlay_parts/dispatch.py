@@ -1,4 +1,4 @@
-"""识别事件的先后和分派：事件的序号（认出晚到的旧事件），以及按种类交给 EventRouter 的处理（EventHandlers，19 种事件各自的
+"""识别事件的先后和分派：事件的序号（认出晚到的旧事件），以及按种类交给 EventRouter 的处理（EventHandlers，21 种事件各自的
 处理函数）。事件种类的名字在 state.py。
 
 这里是编排：处理函数写三选一显示期间的状态（state.LiveState）、一次性提示（state.Message）、提示行的状态（NoticeModel），调用
@@ -19,6 +19,8 @@ from ..text import Bit, unreadable_slots
 # 事件种类在 state.py（watcher、推荐卡片等也要用，不为几个常量导入这里）；分派按这些名字
 from .state import (
     EV_ADVICE,
+    EV_CONTEND,
+    EV_CONTEND_IDLE,
     EV_GAME_OVER,
     EV_HERO_NEEDED,
     EV_IDLE,
@@ -42,6 +44,7 @@ from .state import (
     jsonable,
 )
 from .wording import (
+    CONTEND_TITLE,
     MAP_READ,
     NEWGAME_TEXT,
     PANEL_FIXED,
@@ -58,7 +61,7 @@ def _seq(ev) -> int:
 
 
 class EventHandlers:
-    """19 种识别事件各自的处理函数（on_ 加事件种类）；EventRouter 按种类调用。"""
+    """21 种识别事件各自的处理函数（on_ 加事件种类）；EventRouter 按种类调用。"""
 
     def __init__(self, *, db, session, lock, live, message, notice_model, advice, owned, offers, eggs, notices,
                  flash, waiting_text, newgame_notice, refresh, report_game=None, report_table=None):
@@ -243,6 +246,32 @@ class EventHandlers:
         self.close_live()
         if was_live and was_kind != EV_ADVICE:
             self.eggs.count("incomplete")  # 没给出推荐的三选一关了：不知道照没照首推
+
+    def on_contend(self, ev, was_live: bool, was_kind: str):
+        """异变图书馆选「未解的形态」转变方向的竞争界面：推荐卡片显示四个方向的推荐（AdviceCard.contend_view，同三选一的
+        推荐画法，名字不是按钮、没有刷新、不能改正）。不是三选一：不交给推荐日志、皮肤解锁的计数，不改「上一次推荐」
+        （advice.last_ev），也没有补录、「已选」。角色待识别时（advice 为 None）只列四个方向、请用户选角色（选了以后重算）。"""
+        if not (was_live and was_kind == EV_CONTEND):
+            self.live.seq += 1
+        self.live.on, self.live.kind, self.live.hero_needed = True, EV_CONTEND, False
+        has_advice = getattr(ev, "advice", None) is not None
+        self.live.owned_unknown = has_advice and bool(getattr(ev, "owned_unknown", False))
+        # 一行显示时的摘要、状态胶囊旁的说明：写明这是转变方向的选择（AdviceCard.summary 有推荐时另写首推）
+        self.live.bits = {"contend": Bit(CONTEND_TITLE, key="contend")}
+        if not has_advice:
+            self.live.bits["hero"] = Bit(lang.t("待识别"), lang.t("角色"), "warn", "hero")
+        self.message.say("", "advice")
+        self.advice.shown_ev = ev
+        self.advice.stale_shown = False
+        self.advice.set_live_view(lambda: self.advice.contend_view(ev))
+        self.advice.show_live_tip(ev)
+
+    def on_contend_idle(self, ev, was_live: bool, was_kind: str):
+        """竞争界面关掉了：照三选一关掉的样子收起（回到等待提示）。显示着的不是竞争界面时（例如已经换成了三选一）不动。"""
+        if not (self.live.on and self.live.kind == EV_CONTEND):
+            return
+        self.message.say(self.waiting_text(), "advice")
+        self.close_live()
 
     def on_panel_prompt(self, ev, was_live: bool, was_kind: str):
         self.notice_model.panel_prompt = True
@@ -459,6 +488,8 @@ class EventRouter:
             EV_SOURCE_SETTLED: handlers.on_source_settled,
             EV_TABLE: handlers.on_table,
             EV_UNADVISED: handlers.on_unadvised,
+            EV_CONTEND: handlers.on_contend,
+            EV_CONTEND_IDLE: handlers.on_contend_idle,
         }
 
     @contextmanager

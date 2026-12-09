@@ -455,6 +455,7 @@
   - `FastNameTest`：名字那一块认出的字怎么对资料里的写法（`_fast_name`，例子是样本截图实际认成的）：原样（归一化以后）就对上的不改；两头不是汉字的去掉几个都行、汉字最多一个；认成「一」的「-」逐处换回去试（「一般」里的「一」不动）；两头各有汉字、中间读错、只读到共同部分的修不成；一样长的有两个筹码、整段最像的是另一个筹码时不认；认的写法和 `DB.match_chip` 认成相似度 1.0 的是同一套；资料里没有一个筹码名是另一个的一部分。
   - `LayoutTest`：各块裁在哪里（名字、概率行照读到的位置，刷新按钮和次数照窗口右边、全队那一行照标题推算，都在画面里）；完整读法没认成三选一、名字匹配度低、圆环颜色有看不出的、概率行没读到、三个名字不在一条线上、名字那一行不在停稳时的位置（卡片还在滑进来）时不记位置。
   - `NarrowLayoutTest`：4:3 窗口里第一栏的名字那一块只裁到左边玩家列表的右边为止，照常读成。
+  - `ContendTest`（合成画面，真的圆环取样、文字识别换成假的）：异变图书馆选「未解的形态」转变方向的竞争界面（标题和三选一一样、下面四个金色圆环，盖住一个也算）不当三选一，完整读法在 `info["contend"]` 里写明（识别流程据此交给记账的竞争界面那一路，见 session.md 的 test_contend）；只剩两个圆环、三选一自己的三个金色圆环照旧是三选一、不填；拿三选一记下的位置快读竞争界面时交回原因、不读出结果。
   - `FastSampleTest`（真的文字识别）：`SAME` 里五张（四种窗口大小；第一栏连着角标、没有刷新按钮那一块认出别的字、全队三选一、名字带多余的字和认成「一」的「-」）同一张上快读和完整读逐项相同；`CROSS` 两对同一窗口大小下拿 A 记的位置读 B 和 B 的完整读逐项相同（B 没有刷新按钮、选中了一个）；画面大小不同退回；`OTHER` 里同样大小、不是三选一的两张（对局画面、筹码面板）退回；位置整体偏了几十像素（`SHIFTS`）时退回，或读出和完整读法相同的名字、颜色、次数、概率、选中、全队。
 - **检证对象**：`advisor/vision/chip_select.py` 的 `select_layout`、`SelectLayout`、`FastSpot`、`read_chip_select_fast`、`_fast_name`、`_exact_spellings`、`_fast_crop`、`_recognize_crops`、`_yellow_share` 和 `FAST_*` 常数，完整读法和快读法共用的后处理 `_parse_select`（`read_chip_select` 交回的 `info["lines"]`）；`advisor/vision/anchors.py` 的 `REROLL_FROM_RIGHT`、`REROLL_BELOW_TITLE_U`、`REROLL_COUNT_DY_U`、`TEAM_BANNER_ABOVE_U`、`PLAYER_LIST_RIGHT`。
 - **什么时候要跑**：改了上面这几处，或三选一的后处理（`_parse_select` 里挑名字、看圆环、读次数、概率行、全队那一行），筹码名的写法和匹配（`advisor/data.py` 的 `_norm`、`DB.match_chip`、`chips.json` 里的名字、繁体写法、旧名），加了三选一样本，或游戏改了三选一界面的排版。
@@ -463,6 +464,7 @@
 - **输出怎么看**：子测试标出是哪张截图、哪种认出的字或偏了多少；不写盘。其余同总则。
 - **出错时一般是哪里不对**：
   - `FastReadTest`、`LayoutTest` 失败 → 快读法的退回条件或各块的位置、大小（`FAST_*`、`anchors.REROLL_*`）改了，或 `_parse_select` 的挑法变了、快读法交给它的字和位置对不上了。
+  - `ContendTest` 失败 → 竞争界面的判定（`chip_select.is_contend_screen` 的圆环位置、颜色）或 `_parse_select` 里填 `info["contend"]` 的那一处改了。
   - `FastNameTest` 失败 → 去掉两头的规矩（`FAST_TRIM_HAN`、`FAST_DASH_HAN`、`_fast_name`）或筹码名的归一化、对照表（`data._norm`、`DB.match_chip`、`_exact_spellings`）改了；`test_no_name_inside_another` 失败是资料里加了一个名字是另一个一部分的筹码，回头看去掉两头的规矩还够不够稳妥。
   - `FastSampleTest` 失败 → 先看子测试是哪张：`test_same_image`、`test_other_shot_same_size` 退回了，看交回的原因（名字那一块裁得不对、刷新按钮的位置变了、识别模型换了认法）；读出来却和完整读法不同是最要紧的，说明快读法会读错，先查那一项在两种读法里各读成什么。
 

@@ -172,7 +172,7 @@ class ShippedRulesTest(unittest.TestCase):
 
     # 每个角色每张筹码合起来的加减范围：扣的最多扣 25，加的最多加 15（写法见适配表里大数据规则一节开头的说明）
     LOW, HIGH = -25, 15
-    CONDITIONS = ("maps", "needs_owned", "max_round", "difficulty", "needs_source", "without_source", "hero_groups",
+    CONDITIONS = ("maps", "needs_owned", "max_round", "min_round", "difficulty", "needs_source", "without_source", "hero_groups",
                   "own_school")
 
     @classmethod
@@ -623,6 +623,7 @@ class DisplayTest(Base):
         self.assertEqual(make_review.rule_conditions(rule, {"normal": "普通"}),
                          f"〔已持有：{other}之一；第 6 轮及以前；只在普通难度〕")
         self.assertEqual(make_review.rule_conditions(data_rule(chip, -20), {}), "")
+        self.assertEqual(make_review.rule_conditions(data_rule(chip, 5, min_round=7), {}), "〔第 7 轮起〕")
 
 
 if __name__ == "__main__":

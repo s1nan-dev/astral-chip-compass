@@ -744,7 +744,10 @@ class Watcher(QThread):
             # 也不报「不是三选一」：推荐照旧留着；Session 还不知道这一次的（没按过热键就隐藏了），点「显示」后跟随着认出。
             # 只认真的 True
             hidden = getattr(processor, "select_hidden", False) is True
-            if (requested and not visible and not unknown and not hidden
+            # 这一帧是选转变方向的竞争界面（FrameProcessor.contend_visible：标题和三选一一样）：按热键要求的这一帧不报「不是
+            # 三选一」（推荐卡片上是四个方向的推荐），手动模式跟随三选一时也接着看，等它关掉。只认真的 True
+            contend = getattr(processor, "contend_visible", False) is True
+            if (requested and not visible and not unknown and not hidden and not contend
                     and not kinds & {EV_PICKED, EV_MISSED_PICK, EV_NEWGAME}):
                 self.flash_status.emit(lang.t("已截图识别：当前画面不是筹码三选一界面"))
             if requested:
@@ -752,7 +755,7 @@ class Watcher(QThread):
                 self.capture_done.emit()
             if not (self.manual and follow) or kinds & CLOSED:
                 following = 0
-            elif visible or hidden:
+            elif visible or hidden or contend:
                 following = FOLLOW_FRAMES
             elif following:
                 following -= 1

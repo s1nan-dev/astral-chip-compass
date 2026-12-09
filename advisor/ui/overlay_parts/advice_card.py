@@ -64,12 +64,16 @@ from .option_widgets import (
     _ScorePlate,
     _ScoreRow,
 )
-from .state import EV_ADVICE, EV_REFRESHING, EV_UNREADABLE
+from .state import EV_ADVICE, EV_CONTEND, EV_REFRESHING, EV_UNREADABLE
 from .wording import (
     ADVICE_BASIS_LAST,
     ADVICE_BASIS_MANUAL_TIP,
     ADVICE_BASIS_NOW,
     ADVICE_BASIS_TIP,
+    CONTEND_BEST,
+    CONTEND_HERO,
+    CONTEND_TARGETS,
+    CONTEND_TITLE,
     FEEDBACK_DONE,
     FEEDBACK_QUESTION,
     FEEDBACK_REASONS,
@@ -540,7 +544,8 @@ class AdviceCard:
         """悬停在筹码名上：这个候选筹码的全部理由（不写分值），含筹码自身的标签、流派和效果，以及队友（mates：回看上一次
         推荐时给这一轮刷新的快照里的；不给时按 Session 现在的）。"""
         ev = ev if ev is not None else self.shown_ev
-        if ev is None or getattr(ev, "kind", "") != EV_ADVICE:
+        # 竞争界面上四个转变方向的推荐（contend）同样写理由；它的筹码名不是按钮（live 为 False），不写「点击改正」
+        if ev is None or getattr(ev, "kind", "") not in (EV_ADVICE, EV_CONTEND) or getattr(ev, "advice", None) is None:
             return ""
         evals = ev.advice.evals
         if not 0 <= slot < len(evals):
@@ -622,6 +627,28 @@ class AdviceCard:
             box.addWidget(_rich_label(rich(segs)))
         return view
 
+    def contend_view(self, ev) -> QWidget:
+        """异变图书馆选「未解的形态」转变方向的竞争界面：最上面一行暗色小字 CONTEND_TITLE，下面是四个方向的推荐，画法同三选一
+        的推荐（view，按 live=False 搭：筹码名不是按钮、不能改正，没有刷新那一项）。角色待识别（事件不带推荐）时只写
+        CONTEND_HERO 和四个方向（按稀有度着色）；请选角色的那一条照旧在角色胶囊和下拉框上。"""
+        view, box = _column_widget(6)
+        box.addWidget(_text_label(CONTEND_TITLE, C.FONT_S, C.DIM_COLOR, wrap=True))
+        if getattr(ev, "advice", None) is not None:
+            box.addWidget(self.view(ev, live=False))
+            return view
+        box.addWidget(_text_label(CONTEND_HERO, C.FONT_M, C.WARN_COLOR, wrap=True))
+        listed = [n for n in (getattr(ev, "offer", None) or ()) if n]
+        if listed:
+            segs = [(CONTEND_TARGETS, C.DIM_COLOR)]
+            for i, n in enumerate(listed):
+                if i:
+                    segs.append(("、", C.DIM_COLOR))
+                chip = self.db.chips.get(n)
+                color = _rarity_text(chip.rarity) if chip is not None else self.chip_color(n)
+                segs.append((names.chip_in(self.db, n), color))
+            box.addWidget(_rich_label(rich(segs)))
+        return view
+
     def hero_row(self) -> tuple | None:
         """三选一出现了、角色待识别（推荐暂停）时请用户选角色的那一条（「提示」卡片里「推荐」的事，键 hero）：（键, 文字, 级别,
         按钮）；不是这种时候为 None。标题是 PROMPT_HERO，正文是 HERO_PAUSED，⚠ 橙色、没有按钮。立绘认出的是新角色（资料里
@@ -692,7 +719,8 @@ class AdviceCard:
         return bits
 
     def summary(self, waiting: str | None = None) -> list:
-        """「推荐」卡片收起时的摘要：三选一显示中为「首推：X 75%」，否则为上一次的摘要或等待提示（waiting，不给时现算）。
+        """「推荐」卡片收起时的摘要：三选一显示中为「首推：X 75%」（选转变方向的竞争界面为「转变方向首推：X 75%」），否则为
+        上一次的摘要或等待提示（waiting，不给时现算）。
         按自己的方案计算时写位次：「首推：X（推荐 1）」，首推是刷新时「首推：刷新」；上一次的摘要同样（text.advice_summary）。"""
         if self.live.on:
             if (self.live.kind == EV_ADVICE and self.shown_ev is not None
@@ -703,6 +731,11 @@ class AdviceCard:
                     return ([(lang.t("首推："), C.DIM_COLOR), (lang.t(name), color)]
                             + ([(lang.t(f"（{mark}）"), C.TEXT_COLOR)] if mark else []))
                 return [(lang.t("首推："), C.DIM_COLOR), (lang.t(name), color), (lang.t(f" {mark}"), C.TEXT_COLOR)]
+            if self.live.kind == EV_CONTEND and getattr(self.shown_ev, "advice", None) is not None:
+                # 竞争界面：「转变方向首推：花型头饰 75%」（不按方案，写推荐度）
+                name, mark, color = best_view(self.shown_ev.advice)
+                return ([(CONTEND_BEST, C.DIM_COLOR), (lang.t(name), color)]
+                        + ([(lang.t(f" {mark}"), C.TEXT_COLOR)] if mark else []))
             return join_items([b.segments() for b in self.live.bits.values()], " · ")
         if self.pick is not None:
             chip = self.pick["chip"]
@@ -721,14 +754,15 @@ class AdviceCard:
         推荐自己记的（Advice.state.hero、Advice.scheme），不跟下拉框此刻的值；手动指定与否按这一轮刷新的快照 view（那次推荐的
         角色就是快照里的角色、Session 记着手动指定），回看上一次推荐时照三选一显示期间最后记下的。"""
         if self.live.on:
-            if self.live.hero_needed or self.live.kind not in (EV_ADVICE, EV_REFRESHING):
+            if self.live.hero_needed or self.live.kind not in (EV_ADVICE, EV_REFRESHING, EV_CONTEND):
                 return None
             ev, what = self.shown_ev, ADVICE_BASIS_NOW
         elif stale:
             ev, what = self.last_ev, ADVICE_BASIS_LAST
         else:
             return None
-        if getattr(ev, "kind", "") != EV_ADVICE:
+        # 竞争界面上的转变方向（contend）一律按默认推荐算：写「角色 · 默认推荐」；角色待识别、没有推荐时不显示
+        if getattr(ev, "kind", "") not in (EV_ADVICE, EV_CONTEND) or getattr(ev, "advice", None) is None:
             return None
         adv = ev.advice
         hero = getattr(getattr(adv, "state", None), "hero", "") or ""

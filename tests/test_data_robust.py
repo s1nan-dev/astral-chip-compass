@@ -311,7 +311,7 @@ class RulesCheckTest(Base):
         self.assertEqual(db.warnings, ["rules.toml [picks]：缺少 end_round"])
         # 会除零的几项：end_round = 1、temperature = 0、keyword_boost = 0、reward_every = 0、某一行概率全是 0
         edits = (
-            (r"(?m)^end_round = 13", "end_round = 1"), (r"(?m)^temperature = 18", "temperature = 0"),
+            (r"(?m)^end_round = 11", "end_round = 1"), (r"(?m)^temperature = 18", "temperature = 0"),
             (r"(?m)^keyword_boost = 2\.0", "keyword_boost = 0"), (r"(?m)^reward_every = 3", "reward_every = 0"),
             (r"(?m)^rows = \[\[60, 37, 3\]", "rows = [[0, 0, 0]"),
         )
@@ -330,6 +330,32 @@ class RulesCheckTest(Base):
             "rules.toml [income] reward_every：应为正整数",
             "rules.toml [softmax] temperature：应为大于 0 的数",
         ]))
+
+    def test_reach_values_warned(self):
+        # [picks] reach 是按轮次打得到的比例（当除数的一部分）、reach_tail 是表以外每多一轮再乘的比例：写错时估不出
+        # 之后还剩几轮，载入时就报。reach 要从 1 开始、逐项不增、每项大于 0；reach_tail 要大于 0、小于 1。
+        bad_list = "应为从 1 开始、后一项不大于前一项、每项都大于 0 的比例（第 1 项是第 1 轮）"
+
+        def set_reach(value: str):
+            return lambda text: re.sub(r"(?m)^reach = .*$", f"reach = {value}", text)
+
+        for value in ("1.0", "[0.9, 0.9]", "[1.0, 0.5, 0.8]", "[1.0, 0.0, 0.0]", "[1.0, -0.1]"):
+            with self.subTest(reach=value):
+                db = self.load(rules_toml=set_reach(value))
+                self.assertEqual(db.warnings, [f"rules.toml [picks] reach：{bad_list}"])
+
+        def set_tail(value: str):
+            return lambda text: re.sub(r"(?m)^reach_tail = .*$", f"reach_tail = {value}", text)
+
+        for value in ("0", "1", "-0.4", '"0.4"'):
+            with self.subTest(reach_tail=value):
+                db = self.load(rules_toml=set_tail(value))
+                self.assertEqual(db.warnings, ["rules.toml [picks] reach_tail：应为大于 0、小于 1 的数"])
+
+        # 不写这两项：载入时就报，不等到算推荐时才 KeyError
+        dropped = lambda text: re.sub(r"(?m)^(reach|reach_tail) = .*\n", "", text)
+        db = self.load(rules_toml=dropped)
+        self.assertEqual(db.warnings, ["rules.toml [picks]：缺少 reach", "rules.toml [picks]：缺少 reach_tail"])
 
     def test_leftmost_mode_values_warned(self):
         # 最左格出法的取值写错：载入时记警告，写明应为哪几种（同 reroll_leftmost）
@@ -355,7 +381,7 @@ class RulesCheckTest(Base):
         # 核对时载入一条警告都没有，算推荐时总分、推荐度成了 inf、nan
         edits = (
             (r"(?m)^keep_schools = -40", "keep_schools = -inf"), (r"(?m)^temperature = 18", "temperature = inf"),
-            (r"(?m)^end_round = 13", "end_round = nan"), (r"(?m)^picks = \[2\.0, 2\.0", "picks = [2.0, inf"),
+            (r"(?m)^end_round = 11", "end_round = nan"), (r"(?m)^picks = \[2\.0, 2\.0", "picks = [2.0, inf"),
         )
 
         def broken(text: str) -> str:
@@ -407,6 +433,22 @@ class SourceCheckTest(Base):
         ])
         self.assertEqual(db.sources["充能"].chips, frozenset())  # 一直没有：带 needs_source = "充能" 的规则都不生效
         self.assertNotIn("文字", db.sources)
+
+    def test_rule_rounds_warned(self):
+        # 轮次条件：min_round 不是整数、min_round 大于 max_round（永远不生效）的一条跳过；写对的照常载入
+        def syn(text: str) -> str:
+            return text + ('\n[[trait]]\nname = "测试特性"\ndesc = "测试"\n'
+                           '[[trait.rule]]\nchips = ["标靶"]\nscore = 10\nmin_round = "七"\n'
+                           '[[trait.rule]]\nchips = ["书签"]\nscore = 5\nmax_round = 6\nmin_round = 7\n'
+                           '[[trait.rule]]\nchips = ["大背包"]\nscore = 5\nmax_round = 7\nmin_round = 7\n')
+
+        db = self.load(synergy_toml=syn)
+        self.assertEqual(db.warnings, [
+            "特性 测试特性的第 1 条规则：min_round 应为整数，已忽略",
+            "特性 测试特性的第 2 条规则：min_round 大于 max_round，这条规则永远不会生效，已忽略",
+        ])
+        self.assertEqual([(sorted(r.chips), r.max_round, r.min_round) for r in db.trait_rules["测试特性"]],
+                         [(["大背包"], 7, 7)])
 
     def test_rule_source_names_warned(self):
         # 规则引用的来源名不在 [sources] 里：needs_source 的那条永远不生效，without_source 的那条永远生效

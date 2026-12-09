@@ -19,7 +19,7 @@ HISTORY = 400  # 诊断用的最近事件最多留几条
 KINDS = frozenset({
     "advice", "picked", "unreadable", "idle", "missed_pick", "status", "newgame", "game_over", "hero_needed",
     "refreshing", "panel_prompt", "panel_read", "map_read", "pick_reverted", "unrecorded_gain", "panel_tab",
-    "source_settled", "table", "unadvised",
+    "source_settled", "table", "unadvised", "contend", "contend_idle",
 })
 # 一次调用 Session 以后取走的提示类事件里，排在这次调用的主要事件前面的几种（见 split_extra）：同一组候选又出现时撤销刚记下
 # 的筹码（pick_reverted），紧接着出现另一次三选一时补发的上一次的结算（picked、missed_pick）。悬浮窗先把它们记到上一次的
@@ -51,6 +51,11 @@ class Event:
     # hero_needed 三选一出现，但角色待识别：暂停推荐，请用户选择角色（offer 是三个候选）
     # refreshing 刚点了刷新，新的候选筹码还没读全（刷新动画的中间帧）：悬浮窗保留刷新前的推荐、标「正在刷新」，
     #   等再读一次（见 SelectTracker.hold_frame）。offer、raw、problems 是这一帧的读数
+    # contend 异变图书馆选「未解的形态」转变方向的竞争界面显示着（Session.on_contend）：advice、state 是按当前局面给四个
+    #   转变方向的推荐（offer 是四个方向，data.transform_targets）；角色待识别时 advice、state 为 None，只带 offer。
+    #   不是三选一：不进三选一的次数、推荐日志、选中记录，悬浮窗上不给刷新、改正、补录。owned_unknown、map_source、
+    #   difficulty_source 同 advice
+    # contend_idle 竞争界面关掉了（连着几帧看不到，Session.on_contend_gone）
     # 以下由 take_events() 取：
     # panel_prompt 进入对局，已有筹码未知：请用户打开「查看筹码」面板
     # panel_read 读到「查看筹码」面板上自己的筹码（owned；count 是没认出的格数），可以关闭面板；

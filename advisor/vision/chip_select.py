@@ -28,7 +28,7 @@ import numpy as np
 from .. import paths, perfstats
 from ..data import DB, MATCH_MIN, MATCH_SURE, _norm
 from .anchors import (
-    FOREIGN_TITLES, FOREIGN_WORDS, HIDDEN_UI, HIDDEN_UI_ABOVE_BOTTOM, HIDDEN_UI_BELOW_MID, HIDDEN_UI_HALF,
+    CONTEND_RING_BELOW_TITLE_U, CONTEND_RING_DX_U, CONTEND_RING_RADIUS_U, CONTEND_RINGS_MIN, FOREIGN_TITLES, FOREIGN_WORDS, HIDDEN_UI, HIDDEN_UI_ABOVE_BOTTOM, HIDDEN_UI_BELOW_MID, HIDDEN_UI_HALF,
     NAME_BELOW_TITLE_U, NAME_STRIP_SIZE, NAME_STRIP_U, OCR_HEIGHT, OCR_TOP, OCR_WIDTH, PLAYER_LIST_RIGHT, REF_UNIT,
     REROLL_BELOW_TITLE_U, REROLL_COUNT_BELOW_U, REROLL_COUNT_DY_U, REROLL_FROM_RIGHT, REROLL_LABEL, RING_ANGLES,
     RING_BELOW_NAME_U, RING_RADIUS_U, TEAM_ABOVE_U, TEAM_BANNER, TEAM_BANNER_ABOVE_U, TITLE, TITLE_HANT, TITLE_TEXTS,
@@ -456,6 +456,15 @@ def _ring_rarity(img: np.ndarray, cx: float, cy: float, radius: float) -> str | 
     return best if votes[best] >= 3 else None
 
 
+def is_contend_screen(img: np.ndarray, title_cx: float, title_cy: float, unit: float) -> bool:
+    """标题是「请选择一枚战斗筹码」的画面，是不是异变图书馆选「未解的形态」转变方向的竞争界面（四个金色圆环排一排）。
+    这个界面上的筹码是地图发放的，不是筹码三选一，不出推荐、不记账。位置和取样见 anchors.CONTEND_RING_*。"""
+    y = title_cy + CONTEND_RING_BELOW_TITLE_U * unit
+    radius = CONTEND_RING_RADIUS_U * unit
+    gold = sum(_ring_rarity(img, title_cx + dx * unit, y, radius) == "金" for dx in CONTEND_RING_DX_U)
+    return gold >= CONTEND_RINGS_MIN
+
+
 def _green_boxes(centers, unit: float, w: int, h: int) -> list[tuple[int, int, int, int] | None]:
     """每个筹码查绿框的那一块 (x0, y0, x1, y1)：整幅画面（w × h）上的像素，裁到画面以内；裁完是空的为 None。"""
     boxes: list[tuple[int, int, int, int] | None] = []
@@ -615,7 +624,8 @@ def read_chip_select(img: np.ndarray, db: DB, info: dict | None = None) -> ChipS
 
     info：传入一个字典时，读不到简体或繁体标题的情况下填 info["foreign"]（画面像不像其他语言的三选一），
     供 Session 判断游戏语言（见 Session.on_language）；另外一律填 info["lines"]（这次读到的各段文字，记下快读法要裁的位置用，
-    见 select_layout）。收 Frame 或 ndarray。
+    见 select_layout）。认出的是异变图书馆选转变方向的竞争界面（is_contend_screen，返回 None）时填 info["contend"] 为真，
+    别的时候不填。收 Frame 或 ndarray。
     """
     img = as_frame(img).image
     lines = _ocr_lines(img)
@@ -637,6 +647,10 @@ def _parse_select(img: np.ndarray, lines: list[Line], db: DB, info: dict | None 
         info["foreign"] = False
 
     unit = title.width / TITLE_WIDTH_U
+    if is_contend_screen(img, title.cx, title.cy, unit):
+        if info is not None:
+            info["contend"] = True  # 识别流程据此把这一帧交给记账的竞争界面那一路（Session.on_contend）
+        return None
     name_rows = [
         ln
         for ln in lines

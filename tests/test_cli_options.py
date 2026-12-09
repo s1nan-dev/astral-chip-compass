@@ -40,7 +40,7 @@ class ScreenArgsTest(Base):
         want = cli.to_json(advise(self.db, st, ["银行卡-余额多", "标靶", "书签"]))
         self.assertEqual(json.loads(out), json.loads(json.dumps(want, ensure_ascii=False)))
         card = next(c for c in want["chips"] if c["name"] == "银行卡-余额多")
-        self.assertTrue(any(p["label"] == "收入折算" and "到进度上限（16）前" in p["reason"] for p in card["parts"]))
+        self.assertTrue(any(p["label"] == "收入折算" and "照一局通常的长度估" in p["reason"] for p in card["parts"]))
 
     def test_difficulty_name(self):
         # 难度名是极限时 rules.toml [extreme] 的几个筹码加分；状态行照档位写（极限属于噩梦及以上），写法不变

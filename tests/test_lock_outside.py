@@ -603,6 +603,8 @@ class HintsTest(Flow):
         "game_quiet": lambda s, seen: s.game_quiet is True,
         # 在等结算数据表（每帧先看一眼像不像，见 tests/test_result_table_hookup.py 的 PipelineTableTest）
         "wants_table": lambda s, seen: s.wants_table,
+        # 选转变方向的竞争界面显示着、还没按关掉处理（看不到它的帧才交给记账数着，见 tests/test_contend.py）
+        "contend": lambda s, seen: s.contend_visible,
     }
 
     def assert_matches(self, session, seen=None):

@@ -1313,12 +1313,12 @@ class SchemeOptionTextTest(unittest.TestCase):
                              up_tiers=(), p_before=p)
             self.assertEqual(len(low), 2, p)
         # 排在最前的可选收入降档、当未标记比：结论那条末尾补一句
-        demoted = Demotion(None, 0.8, "星光只剩 1 次兑现", "星光收入按剩余兑现次数折算：到进度上限（16）前还有 1 次轮次奖励")
+        demoted = Demotion(None, 0.8, "星光只剩约 1 次兑现", "星光收入按剩余兑现次数折算：照一局通常的长度估，之后约还有 1.1 次轮次奖励")
         tight = self.pills(x="ATM机", basis=BASIS_UNMARKED, level=1, verdict=VERDICT_WORSE, p_up=None, up_tiers=(),
                            p_before=0.7, demoted=demoted)
         self.assertTrue(tight[0].tip.endswith("「ATM机」只按剩下的兑现次数算，收入部分的价值也已打折一半以上，按未标记比较。"),
                         tight[0].tip)
-        demoted = Demotion("second", 0.6, "星光只剩 2 次兑现", "星光收入……")
+        demoted = Demotion("second", 0.6, "星光只剩约 2 次兑现", "星光收入……")
         compare = self.pills(x="ATM机", demoted=demoted)[0]
         self.assertTrue(compare.tip.endswith("刷新预计不如「ATM机」。「ATM机」只按剩下的兑现次数算，收入部分的价值也已打折一半以上，"
                                              "按可选比较。"), compare.tip)
@@ -1744,6 +1744,10 @@ class AdviceBasisTest(unittest.TestCase):
     def test_fits_every_skin(self):
         """七套皮肤、一行显示和全部展开：12 个字的方案名加「（手动指定）」放得下（放不下时先截方案名），这段字在区域名和
         折叠按钮之间、只占一行，区域名不被挤窄。"""
+        # 别的皮肤装进程序的字体在换回默认皮肤以后还留着（离屏平台上会被当成找不到的系统字体的后备），之后的测试排出来
+        # 会高 1px：清理按登记的倒序，先换回默认皮肤，再撤掉这里装的字体（默认皮肤不带字体文件）
+        self.addCleanup(ui_theme.unload_fonts)
+        self.addCleanup(ui_theme.set_skin, ui_theme.DEFAULT_KEY)
         for skin in ui_theme.skins():
             ui_theme.set_skin(skin.key)
             for expanded in (False, True):

@@ -100,7 +100,7 @@
 ## test_download_stats.py：每轮下载识别图片的用时和最慢的几张（download_stats）
 
 - **测试观点**：
-  - 给了 `stats` 时填对：要下的张数、成功和失败张数、总秒数、被拦和提前停下、连接数和是不是慢速；最慢的 5 张按秒数从慢到快，不足 5 张时有几张写几张；同一张下了两遍（旧地址 404，问过接口按新地址再下）的两遍用时加在一起；问接口那一步直接收下的（内容和清单对不上、正是 wiki 上更新过的图片）也有字节数；取消、被站点防护拦下时也填，没在下载的（没有字节数、用时不到 0.1 秒）不算最慢的那几张；每张都有了结果以后才置上停止标志的不算提前停下。
+  - 给了 `stats` 时填对：要下的张数、成功和失败张数、总秒数、被拦和提前停下、连接数和是不是慢速（从备用地址上的副本下好的张数 `backup` 在 test_assets_backup 核）；最慢的 5 张按秒数从慢到快，不足 5 张时有几张写几张；同一张下了两遍（旧地址 404，问过接口按新地址再下）的两遍用时加在一起；问接口那一步直接收下的（内容和清单对不上、正是 wiki 上更新过的图片）也有字节数；取消、被站点防护拦下时也填，没在下载的（没有字节数、用时不到 0.1 秒）不算最慢的那几张；每张都有了结果以后才置上停止标志的不算提前停下。
   - 不给 `stats` 时返回值和以前一样。
 - **检证对象**：`advisor/assets.py` 的 `download`（`stats`）、`_Timings`（每张的用时、同一张两遍的累加、最慢几张的排序）。
 - **什么时候要跑**：改了 `download` 的计时口径或 `stats` 的字段、`_Timings`，或改了下图的流程（`_get_image`、`_Book.run`）以后。
@@ -126,9 +126,9 @@
   - `PaceTest`（真的等，假的 opener 每个请求故意等一会儿）：平时整个一轮每秒最多开始 `RATE` 个请求（各条连接、各段合在一起算）：每个图片请求都按上限领时刻，领到的时刻两两相隔不小于 1/`RATE`，每个请求都不早于领到的时刻开始；同时在路上的不超过 `WORKERS` 个、6 条都用上（`test_rate_and_connections`）；每张都要等 0.8 秒时，照平时的速度（每秒 5 个、6 条连接）8 张领到的时刻一个紧接一个（第 8 个离第 1 个正好 7/`RATE` 秒），同时在路上的有 4 个以上，约 2.2 秒下完，接近「张数 ÷ 每秒上限」，比「张数 × 等待 ÷ 2」快（只开 2 条连接、每条连接上一张接一张地等的话达不到，`test_waits_overlap`）；先下一遍、问接口、按新地址再下三段共用每秒的上限，接口请求不领时刻、放行时记进共用的计时，按新地址再下的第一个请求领到的时刻离它至少 1/`RATE`（`test_phases_share_pace`）；等请求时刻的时候取消，正等着的线程马上收手、`download` 按时返回、之后不再有请求（`test_stop_while_waiting_for_turn`）；限流时已经领了时刻、还在等的请求也不发，等过 Retry-After 再重新领：发出去的请求领到的时刻要么在限流算进去之前、要么在 Retry-After 到了以后（`test_throttle_holds_waiting_turns`）；6 条连接里一条认出被拦，已经在路上的回话到了也不写文件、不重试，领到的时刻在认出被拦以后的一个都不发（`test_block_with_six_connections`）；被拦过以后给了 6 条连接也只用 1 条、不领时刻、照旧隔 `SLOW_INTERVAL`，冷却期间只试一个请求（`test_slow_after_block_unchanged`）。
   - `CancelTest`：限流、正在按 Retry-After 等的时候取消，照旧约 `STOP_POLL`＋`STOP_GRACE` 秒内返回，算「已取消」，不记冷却。
   - `OrderTest`：还缺的图片按角色照、Q 版头像、筹码图标排。
-  - `BlockedNoticeTest`：悬浮窗下载那一行被拦时的写法（几点几分接着下、⚠ 橙色、边框不变色、不说检查网络，「重试」的悬停说明）、识别不暂停、情形写进错误记录；启动时还在冷却不下载；到点自动接着下（假的钟和计时器，早到的计时器只更新提示、再排一次）；冷却期间点「重试」交给下载模块，点之前排的「到点接着下」作废（后来才到也不下载、不再排），离上一次试不到 `RETRY_GAP_S`（10 秒）再点不算、到点以后点不受它限制；「其余 N 张」只数到点要下的（下载模块的 `missing`：这一轮下好的、wiki 上已删除的不算，网络出错的算，`missing` 不算的今天记了日期的也不算；交不出 `missing` 时按没下好的去掉已删除的）；拒绝过以后接着下时识别不暂停；冷却期间退出不用等，退出以后才到的计时器也不再开始下载；下载模块没记下冷却时照 35 分钟算、进到整分；几点几分的写法（今天、明天、更晚）。这几条比的是平时（要下的多、下载期间识别暂停）的下载，`DOWNLOAD_PAUSE_OVER` 打补丁改成 2，假的 3 张就算多（只补少量图片、识别照常的情形在 `test_download_fail.py`）。
+  - `BlockedNoticeTest`：悬浮窗下载那一行被拦时的写法（几点几分接着下、⚠ 橙色、边框不变色、不说检查网络，「重试」的悬停说明）、识别不暂停、情形写进错误记录；启动时还在冷却不下载；到点自动接着下（假的钟和计时器，早到的计时器只更新提示、再排一次）；冷却期间点「重试」交给下载模块，点之前排的「到点接着下」作废（后来才到也不下载、不再排），离上一次试不到 `RETRY_GAP_S`（10 秒）再点不算、到点以后点不受它限制；「其余 N 张」只数到点要下的（下载模块的 `missing`：这一轮下好的、wiki 上已删除的不算，网络出错的算，`missing` 不算的今天记了日期的也不算；交不出 `missing` 时按没下好的去掉已删除的）；拒绝过以后接着下时识别不暂停；冷却期间退出不用等，退出以后才到的计时器也不再开始下载；下载模块没记下冷却时照 35 分钟算、进到整分；几点几分的写法（今天、明天、更晚）；启动时还在冷却、有用得上备用地址上的副本的（下载模块的 `backup_ready`）时只把这几张交给下载模块马上下、按平时的下载算（不按慢速），下完其余的照旧写明几点几分接着下其余几张、到点再下（`test_startup_cooldown_backup_first`）；这一轮被拦下、其余的都从备用地址下好了（没有暂停的、没有失败的）时不提示暂停，照常收起、写下载完成（`test_blocked_but_all_from_backup`）。这几条比的是平时（要下的多、下载期间识别暂停）的下载，`DOWNLOAD_PAUSE_OVER` 打补丁改成 2，假的 3 张就算多（只补少量图片、识别照常的情形在 `test_download_fail.py`）。
   - `RetryBlockedTest`：在下载失败那一行点「重试」、这一下正好被站点防护拦下（用真的下载模块，只换取图、钟和计时器）：今天个别下载失败（记了 `failed`）、wiki 上已删除（记了 `gone`）的那一张，点「重试」时去掉记号，下载那一行写「其余 1 张」，到点真的接着下，下好了这一行消失，还下不了回到下载失败那一行、重新记号；中途重启（新的悬浮窗，覆盖清单从文件读）、当天冷却结束后照样接着下；覆盖清单写不进时不出错，这次运行里照样接着下，文件里的记号原样留着；没点「重试」的（启动时、冷却到点）照旧不下记了号的，冷却期间点「重试」照旧只试一个请求、不去记号。
-- **检证对象**：`advisor/assets.py` 的 `download`、`_Gate`（含 `holds`，`rejected` 按 `sent` 分同一阵）、`_Book`、`_Pace`（`claim`、`started`）、`_Fetcher`（`_turn`、`sent`）、`RATE`、`WORKERS`、`_get_image`、`_ask`、`_refreshed`、`_batches`、`_settle`、`cooldown`、`_note_block`、`_write_cooldown`、`_retry_after`、`_is_page`、`_http_error`、`missing`、`forget_recent`、`Blocked`、`Cooldown`、`PAUSED`、`is_paused`；`advisor/ui/overlay_parts/background.py` 的 `check_assets`、`start_download`（`RETRY_GAP_S`，点「重试」时去记号）、`download_finished`、`blocked_round`、`left_after_block`、`log_block`、`_show_cooldown`、`_resume_due`；`notices.py` 的下载那一行和悬停说明；`wording.py` 的 `DOWNLOAD_BLOCKED`、`DOWNLOAD_BLOCKED_RETRY`、`ASSETS_TIP*`、`resume_time`。
+- **检证对象**：`advisor/assets.py` 的 `download`、`_Gate`（含 `holds`，`rejected` 按 `sent` 分同一阵）、`_Book`、`_Pace`（`claim`、`started`）、`_Fetcher`（`_turn`、`sent`）、`RATE`、`WORKERS`、`_get_image`、`_ask`、`_refreshed`、`_batches`、`_settle`、`cooldown`、`_note_block`、`_write_cooldown`、`_retry_after`、`_is_page`、`_http_error`、`missing`、`forget_recent`、`Blocked`、`Cooldown`、`PAUSED`、`is_paused`；`advisor/ui/overlay_parts/background.py` 的 `check_assets`、`_begin`（冷却期间先下用得上副本的，`_backup_ready`）、`start_download`（`RETRY_GAP_S`，点「重试」时去记号）、`download_finished`（`_wait_cooldown`）、`blocked_round`、`left_after_block`、`log_block`、`_show_cooldown`、`_resume_due`；`notices.py` 的下载那一行和悬停说明；`wording.py` 的 `DOWNLOAD_BLOCKED`、`DOWNLOAD_BLOCKED_RETRY`、`ASSETS_TIP*`、`resume_time`。
 - **什么时候要跑**：改 `advisor/assets.py` 的下载流程、认被拦、冷却、限流、接口合批；改悬浮窗下载那一行的提示、「重试」、到点接着下。
 - **怎么单独跑**：`python -B tools/run_tests.py --only test_download_block`（上次约 16 秒，其中 `PaceTest` 真的等约 8 秒，`BlockedTest` 里同一阵被拒的几条约 2 秒）。
 - **需要什么**：不需要联网：下载换成假的 opener，识别图片的文件夹指到测试沙箱的临时文件夹；悬浮窗离屏，下载模块换成假的（`RetryBlockedTest` 用真的下载模块，取图换成假的 opener）。
@@ -182,6 +182,26 @@
   - `MirrorProbeTest` 失败 → 冷却期间的试探把备用地址上的请求当成了试探（`_Gate` 的 `probing`、`answered`、`unanswered`）。
   - `LoadManifestTest` 失败 → 读清单时 `mirror` 字段没读进来，或复刻的改版没去掉 mirror 项、没换成 fallback（`load_manifest` 要在每次读时看 `update.USE_MIRROR`）。
   - `MakeManifestMirrorTest` 失败 → 生成清单时 mirror 项和 fallback 的写法、本地少图或识别不会读时的拦法、备用地址上的健全版照不照 `sfw_skip.json` 挑掉改了（`make_assets_manifest.py` 的 `main`）。
+
+## test_assets_backup.py：被站点防护拦下、冷却期间改从备用地址上的副本下（清单项的 backup）
+
+- **测试观点**：
+  - `BlockedFallbackTest`：第一张拿到 HTTP 567，wiki 停下、冷却照记（35 分钟、认出被拦的那一张），之后对 wiki 一个请求都不再发；认出被拦的那一张和其余带 `backup` 的从备用地址下完、存下，不带的记暂停（`is_paused`），`missing` 只剩它；从备用地址下好的算进这次运行的「从备用地址下的」计数和 `stats` 的 `backup`；其余都带 `backup`、都下好时没有暂停的也没有失败的（`test_all_from_backup_nothing_paused`）；被拦时还等着问接口的（第一遍内容对不上）也改从备用地址下、接口一次都不问（`test_refresh_pending_goes_to_backup`）；备用地址回 404、403、内容对不上、网页只算这一张失败，各只请求一次，原因以 `BACKUP_FAILED` 开头，不算暂停、不是这一张自己的问题、不记隔天再试；备用地址整个连不上时连着 `BACKUP_DOWN` 张试满 `RETRIES` 次以后其余的不再请求，都照网络出错算失败，wiki 的冷却照旧只记那一次被拦；取消了不再改从备用地址下。
+  - `GoneTest`：wiki 上已删除的（旧地址 404、接口里也查不到）带 `backup` 的改从备用地址下好、清掉已删除的记录、`missing` 不再列，不带的照旧算 `GONE`、记下已删除；备用地址上也下不成的照旧算 `GONE`、记录照留、不记隔天再试；以前记着 wiki 上更新过的，记成已删除时那笔更新记录清掉了，改从备用地址下清单那一版；同一轮先查到已删除、后被拦下时，已删除的和没下好的一起改从备用地址下。
+  - `CoolingTest`：还在冷却时，带 `backup` 的直接从备用地址下、不先试 wiki，不带的照旧只试一个请求，试探仍被拒时冷却记录一字不改；要下的都带 `backup` 时一个 wiki 请求都不发、冷却记录不动；从备用地址下的 404、内容对不上只算这一张失败、不问 wiki 的接口、不记隔天再试（`missing` 照旧算它）；冷却过了照旧先从 wiki 下、一张都不从备用地址下，下全了清掉记录；覆盖清单记着 wiki 上更新过、和清单不一样的版本的不用副本（照旧试 wiki），只是地址换了、内容和清单一样的照用副本、存好以后清掉那笔记录；照原样下载的项、副本的大小或校验值和这一项的不一样（清单写错了）时不用副本；复刻的改版（`update.USE_MIRROR` 为假）清单项带 `backup` 也不用，冷却期间、被拦时都不从备用地址下。
+  - `CropTest`：从卡面现裁的，冷却期间从备用地址下：副本是裁好的角色照，直接存（不下卡面、不调裁图），覆盖清单记一笔现裁的记录（卡面是清单里那张的 SHA-1、清单里的裁法、副本的大小），`is_present` 认它、`missing` 不再列、下次不重下；清单换了卡面时照常算缺；裁法写坏了（不是 6 个数）的不用副本。
+  - `ReadManifestTest`：自带清单的 `backup` 读进 `AssetItem.backup`；地址不在备用地址的图片下面、大小或校验值不像样、不是对象的不认（这一项照旧只从 wiki 下），mirror 项带的不认，复刻的改版一概去掉；最新清单里合规矩的读进来，地址不在备用地址的图片下面（wiki 的图床、别的主机、http、带「..」的段）、大小不在范围、校验值不是小写十六进制、不是对象、mirror 项带 `backup` 的整份不用（`parse_remote` 报的原因里写明 backup）；取到这样的最新清单时不存、记一条错误记录（`REMOTE_REJECTED`）。
+- **检证对象**：`advisor/assets.py` 的 `Backup`、`AssetItem.backup`、`load_bundled`（`_bundled_backup`）、`_remote_item`（`_check_backup`）、`_backup_of`、`backup_ready`、`download`（冷却期间先从备用地址下、被拦以后改从备用地址下完）、`_unsettled`、`_get_backup_image`、`_BackupLine`、`BACKUP_DOWN`、`_keep_backup`、`BACKUP_FAILED`、`is_own_failure`、`_settle`（冷却期间都从备用地址下好时记录不动）、`_note_run`。悬浮窗那一侧（冷却期间先下用得上副本的、下完照旧等到点，被拦但都从备用地址下好时不提示暂停）在 `test_download_block.py` 的 `BlockedNoticeTest`。
+- **什么时候要跑**：改 `advisor/assets.py` 里被拦、冷却、备用地址上的副本那几处（下载、出错怎么算、覆盖清单怎么记、读清单）；改 `advisor/update.py` 的 `USE_MIRROR`、`MIRROR_BASE`；改了清单里 `backup` 的写法（生成清单的工具、上传脚本那一侧另跑各自的测试）。
+- **怎么单独跑**：`python -B tools/run_tests.py --only test_assets_backup`（上次约 1 秒）。
+- **需要什么**：不联网：下载换成假的 opener（wiki 的图床和备用地址按网址的开头回内容），识别图片的文件夹、清单所在的文件夹指到测试沙箱的临时文件夹，`update.USE_MIRROR` 打补丁为真；清单都在测试里自己造，不看仓库里那份清单有没有 `backup`。
+- **输出怎么看**：同总则。等待换成不真等的 sleep，钟是假的；多数几条只开 1 条连接，请求的先后固定。
+- **出错时一般是哪里不对**：
+  - `BlockedFallbackTest` 失败 → 被拦以后改从备用地址下的接线改了（`download` 里被拦以后那一段、`_unsettled` 挑哪几张、`from_backup` 用的停止标志），或备用地址的出错算法改了（`_get_backup_image`、`_BackupLine`），或备用地址的回话算进了 wiki 的 `_Gate`。
+  - `GoneTest` 失败 → `download` 里已删除（`GONE`）的改从备用地址下的那一段改了，或没下成时交回的结果、已删除的记录怎么留改了（`_keep_backup` 清 `gone`）。
+  - `CoolingTest` 失败 → 冷却期间先从备用地址下的做法、冷却记录什么时候清（`download` 开头的 `early`、`_settle` 的 `cooling`），或哪些用得上副本的口径改了（`_backup_of`：`effective`、`USE_MIRROR`）。
+  - `CropTest` 失败 → 副本存下以后覆盖清单的记法改了（`_keep_backup` 的现裁记录），或 `is_present` 认现裁记录的口径改了。
+  - `ReadManifestTest` 失败 → 读清单时 `backup` 的核对改了（`_bundled_backup`、`_check_backup`、`_url_ok`）。
 
 ## test_card_crop.py：从卡面原画现裁角色照（裁图、下载、推算裁法的工具）
 
