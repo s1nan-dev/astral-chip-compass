@@ -105,6 +105,11 @@ class GameState:
     # 算成拿过一次三选一。面板核对不改它，筹码移出已有筹码时跟着去掉；不靠 chip_sources 记：面板核对会把来源都改成
     # 「查看筹码」面板
     direct: set[str] = field(default_factory=set)
+    # 地图按线索发放的会转变的筹码（异变图书馆的未解的形态，见 Session.on_clues）：上一次读到、还在等再读到一次的线索数；
+    # 这一局自动记下过的那个筹码（记下以后用户「×」移出的，这一局不再自动加回来）。新的一局换新对象就清掉，撤销新的一局时
+    # 跟着旧的那一局回来
+    _clue_pending: int | None = None
+    _clue_granted: str | None = None
     # 三选一记下的筹码 → 当时的三个候选：「查看筹码」面板上没有它、却有同一组里的另一个时，按面板改正
     # （思考时间用完时游戏自动拿最左边的筹码，绿框选中的不一定是实际拿到的）
     _pick_offers: dict[str, tuple] = field(default_factory=dict)

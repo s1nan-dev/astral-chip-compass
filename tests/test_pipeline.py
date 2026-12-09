@@ -2209,6 +2209,9 @@ class _FakeReads(unittest.TestCase):
         # 三选一正要按关掉处理的那一帧还会看 Esc 菜单（pipeline._select_hidden）：默认画面上没有，免得每条测试都真去读字
         self.esc_menu = False
         self.esc_calls = mock.Mock(side_effect=lambda img: self.esc_menu)
+        # 异变图书馆右上角的线索数（read_clues）：默认读不出。不记进 log（它和读进度条同一帧，不另占一项），调用另记在 clue_calls
+        self.clues = None
+        self.clue_calls = mock.Mock(side_effect=lambda img: self.clues)
 
         def logged(name, result):
             def call(*args, **kwargs):
@@ -2235,6 +2238,7 @@ class _FakeReads(unittest.TestCase):
                 "coins", lambda: SimpleNamespace(value=None, reason="没有认出玩家列表上自己那一行", text="", score=0.0))),
             mock.patch.object(pipeline, "read_players", side_effect=logged("players", lambda: None)),
             mock.patch.object(pipeline, "esc_menu_visible", self.esc_calls),
+            mock.patch.object(pipeline, "read_clues", self.clue_calls),
             mock.patch.object(pipeline, "read_chip_panel", None),
             mock.patch.object(pipeline, "is_select_screen", side_effect=logged("pick", lambda: False)),
             mock.patch.object(pipeline, "read_pregame", side_effect=logged("pregame", lambda: Pregame())),

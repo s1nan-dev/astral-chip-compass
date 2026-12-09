@@ -386,10 +386,14 @@ class OverlayPromptTest(unittest.TestCase):
         self.assertNotIn("missed", w.notice_model.texts())
 
     def test_granted_chips_dragon_palace(self):
-        """龙宫游乐园：阵营筹码记下一个后，只留帮助同一方的特殊任务筹码。放在「已有筹码」卡片里。"""
+        """龙宫游乐园：阵营筹码记下一个后，只留帮助同一方的特殊任务筹码。放在「已有筹码」卡片里：一行显示时不为它弹出卡片
+        （程序看不到什么时候发了，从进图起就一直挂着），全部展开时显示。"""
         w = self.window
         self.session.set_map("龙宫游乐园")
         w.refresh()
+        self.assertFalse(w._expanded)
+        self.assertTrue(w.owned_card.isHidden())
+        w.set_expanded(True)
         self.assertFalse(w.granted_row.isHidden())
         self.assertFalse(w.owned_card.isHidden())
         self.assertEqual(w.scheme.granted_buttons_text(), ["惊涛御守", "迷幻海鲜汤"])
@@ -421,6 +425,26 @@ class OverlayPromptTest(unittest.TestCase):
         self.assertTrue(w.granted_row.isHidden())
         self.assertTrue(self.session.add_chip("仪礼剑"))  # 没有未解的形态可换时照常加在最后
         self.assertEqual(self.session.settings.owned, ["小白鸟", "标靶", "仪礼剑"])
+
+    def test_granted_hidden_after_game_over(self):
+        """本局已结束：地图发放的补录行收起；新的一局认出地图以后照常出现。一行显示时不为它弹出「已有筹码」卡片
+        （异变图书馆收集线索以后才发未解的形态，程序看不到线索数，从进图起就挂着）。"""
+        w = self.window
+        self.session.set_map("异变图书馆")
+        w.refresh()
+        self.assertFalse(w._expanded)
+        self.assertTrue(w.owned_card.isHidden())
+        w.set_expanded(True)
+        self.assertFalse(w.granted_row.isHidden())
+        self.assertFalse(w.owned_card.isHidden())
+        ev = self.session.on_out_of_game(SimpleNamespace(kind="result", difficulty=None, map=None, rounds=None))
+        self.assertEqual(ev.kind, "game_over")
+        w.handle(ev)
+        self.assertTrue(w.granted_row.isHidden())
+        self.session.new_game()
+        self.session.set_map("异变图书馆")
+        w.refresh()
+        self.assertFalse(w.granted_row.isHidden())
 
     def assert_quick_add(self, source: str | None) -> None:
         """标题栏的「补录筹码」和「已有筹码」卡片头的「＋ 补录筹码」：有来源时一行显示的标题栏出现前者，两个都突出（黄色），

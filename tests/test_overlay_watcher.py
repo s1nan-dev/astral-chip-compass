@@ -777,7 +777,7 @@ class RecogErrorTextTest(unittest.TestCase):
         self.assertEqual(recog_items_text(["进度条", "星数"]), "进度条、星数这次没读出来，已自动重试；" + tail)
         self.assertEqual(RECOG_ITEMS, {"hud": "轮次", "progress": "进度条", "hero": "角色", "stars": "星数",
                                        "teammates": "队友", "panel": "「查看筹码」面板", "task_panel": "任务栏",
-                                       "select": "候选筹码"})
+                                       "select": "候选筹码", "clues": "线索数"})
 
     def test_repeat_counts_from_last_error(self):
         self.error_at(0)  # 第一次：发

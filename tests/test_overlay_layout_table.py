@@ -122,7 +122,7 @@ def reference(ov, view, clock, set_tip, set_accent) -> None:
     ov.owned_empty.setText(OWNED_UNKNOWN if unknown else OWNED_EMPTY)
     ov.owned_empty.setVisible(full and not has_chips)
     ov.owned_scroll.setVisible(full and has_chips)
-    ov._place_card(ov.owned_card, full or bool(keys), keys, [])
+    ov._place_card(ov.owned_card, full or ov._add_open, keys, [])  # 地图发放的筹码那一行一行显示时不弹出卡片
 
     ov.toolbar.setVisible(full)
 

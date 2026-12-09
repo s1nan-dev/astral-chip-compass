@@ -423,7 +423,9 @@ def build_toolbar(ov, box) -> None:
 # 提示行都在「提示」卡片里（build_global），不算进这几张卡片的 keys；原来卡片自己画的提示打开任务栏、补录行、请选角色那一句
 # 也在那里（notices.CardPrompts），同样不算。
 #   recog：请用户选地图（地图选择行，map:）时出现；
-#   owned：补录栏开着（add:）、地图发放的筹码（granted:）时出现；
+#   owned：补录栏开着（add:）时出现。地图发放的筹码那一行（granted:）不算：龙宫游乐园选了阵营以后发的、未解的形态转变成的
+#   哪一个，程序都看不到（异变图书馆的未解的形态按右上角的线索数自动记下，见 Session.on_clues；读不出线索数时这一行是后备），
+#   这一行从进图起就一直挂着，一行显示时为它弹出卡片会整局挡着；全部展开时照旧显示在这张卡片里；
 #   scheme：三选一或转变方向的竞争界面出现但角色待识别、推荐暂停时整张出现，供选择角色（hero:，见 _hero_pick_needed）；
 #   advice：三选一显示中，或要问「未选择首推的原因」（只问 QUESTION_LINE_MS 那么久，含刚记录时的一下；prompt），或 keys
 #   不空。keys 的三种键（live:、question:、fix）一行显示时只在前两项成立时才出现，所以结果只看前两项。
@@ -438,7 +440,7 @@ CARD_WHEN_COLLAPSED = {
     "recog": lambda ov, view, keys, prompt: bool(keys),
     "scheme": lambda ov, view, keys, prompt: bool(keys),
     "advice": lambda ov, view, keys, prompt: ov.live_state.on or prompt or bool(keys),
-    "owned": lambda ov, view, keys, prompt: bool(keys),
+    "owned": lambda ov, view, keys, prompt: any(k.startswith("add:") for k in keys),
 }
 
 

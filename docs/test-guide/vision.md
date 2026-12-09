@@ -281,6 +281,24 @@
   - `PipelineTest` 失败 → `_check_victory` 的先后改了：什么时候看（对局状态、本局已结束）、什么时候要下一帧、同一幅画面看几遍（`_victory_looked`）、同一种底色连着多久就不再看（`_finish_kind`、`_finish_since`、`RUN_S`）。
   - `ProcessTest` 失败 → `process` 里不再接这一处，或前面的某一步在这种画面上提前返回了。
 
+## test_clues.py：异变图书馆右上角的线索数，读到以后自动记下「未解的形态」
+
+- **测试观点**（按测试类）：
+  - `ClueValueTest`：从读到的文字里取线索数——斜杠读成「7」「1」「0」「/7」或漏掉、前面带「：」「红：」「线素：」、全角数字和斜杠都认，第一位数字是线索数、末位要是 5、数字 2～3 位；第一位大于 5、末位不是 5、数字太多太少、斜杠前面不止一位（裁偏时冒号读成「1」，「0/5」读成「10/5」）都不认。
+  - `ReadCluesTest`：整窗截图（右上角「线索：0/5」）缩放到几种窗口大小（含宽屏）都读出 0；直播画面截图（游戏画面只占一部分）按量好的那一块只认字（`read_clues_crop`，界面缩放由调用方给）读出 1、3、4；纯黑、纯白、小到裁不出的画面读不出；那一块贴着右边缘按界面单位摆。
+  - `SessionCluesTest`：记账（`Session.wants_clues`、`on_clues`）——连着两次读到同一个不小于 1 的数才记进已有筹码，读到 0、读不出、两次不一样都不记（读不出夹在中间不打断）；来源记为地图发放，不抵待补录的升星；本局已结束、已有它或它转变成的、别的地图或地图未知时不要、不记；记过以后用户移出不再加回；新的一局又要读，撤销新一局时记过的那一局原样回来；事件写得进识别记录，`WatchHints` 带着要不要读。
+  - `PipelineCluesTest`（识别函数换成假的，同 `test_pipeline.py` 的 `_FakeReads`）：记账要时每一轮在读进度条的那一帧接着读、不另占一帧，记下以后不再读；别的地图上不读；读线索数出错只作废这一样，进度条照常交给记账。
+  - `OverlayCluesTest`：悬浮窗收到 `map_granted` 时一次性提示一句，两种显示方式都看得到、一行显示时不弹出「已有筹码」卡片；全部展开时已有筹码里有它，地图发放的筹码那一行换成四个转变方向。
+- **检证对象**：`advisor/vision/hud.py` 的 `clue_value`、`clue_box`、`read_clues_crop`、`read_clues` 和 `CLUE_*`；`advisor/session/core.py` 的 `wants_clues`、`on_clues`、`_clue_chip`、`WatchHints.wants_clues`；`advisor/vision/pipeline.py` 的 `_read_clues` 和 `_read_step` 里读进度条那一支；悬浮窗的 `on_map_granted`、`MAP_GRANTED`。
+- **什么时候要跑**：改了上面这些，或改了 `GameState` 里本局的记号、`transform_sources`／`transform_targets`、补录行和地图发放的筹码行。
+- **怎么单独跑**：`python -B tools/run_tests.py --only test_clues`（上次约 3 秒；会真的建文字识别引擎）。
+- **需要什么**：`ReadCluesTest` 的两项要 `samples/extra/` 里的 `20261209_hud_clues_0of5.png`（整窗）和 `20261209_stream_clues_1of5.png`、`_3of5`、`_4of5`（直播画面），不随仓库发布，缺了就跳过；其余用例用造的画面和假的识别函数。
+- **输出怎么看**：同总则；跳过原因写明缺哪张。不写盘。
+- **出错时一般是哪里不对**：
+  - `ClueValueTest`、`ReadCluesTest` 失败 → 解析的规矩（`_CLUE_RUN`、`clue_value`）、裁的范围（`CLUE_LEFT`、`CLUE_RIGHT`、`CLUE_TOP`、`CLUE_BOTTOM`）、置信度门槛（`CLUE_REC_MIN`）改了，或文字识别引擎换了。门槛调高以后直播这类压缩过的画面会读不出。
+  - `SessionCluesTest` 失败 → 记账什么时候要读、连读两次、来源、本局记号（`GameState._clue_pending`、`_clue_granted`）改了。
+  - `PipelineCluesTest` 失败 → 识别流程里什么时候读线索数改了（`_read_step` 读进度条那一支、`WatchHints.wants_clues`）。
+
 ## test_source_cues.py：三选一来源的两样画面线索（升星横幅、筹码商店的购买窗）
 
 - **测试观点**（按测试类）：

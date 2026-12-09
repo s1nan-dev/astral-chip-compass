@@ -130,7 +130,10 @@ class Replayer:
         checks 这一张期间新一局判定的互相印证（Session 记的识别读数 newgame_vetoed / newgame_corroborated）。"""
         records, forks = {}, {}
         seen = {id(rec) for _, rec in self.session.eventlog._history}
-        with mock.patch("advisor.vision.capture.exclusive_fullscreen", return_value=False):
+        # 线索数不读：这批样本是异变图书馆上一期的，那时收集线索还不发未解的形态（面板标注里也没有），照现在的规则自动记下
+        # 会和标注对不上；自动记下本身见 tests/test_clues.py
+        with mock.patch("advisor.vision.capture.exclusive_fullscreen", return_value=False), \
+                mock.patch.object(pipeline, "read_clues", return_value=None):
             for p in patches:
                 p.start()
             try:

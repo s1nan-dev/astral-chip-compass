@@ -667,7 +667,9 @@ class RealGameFlowTest(ScenarioBase):
         self.assertEqual(self.logbook.picks[-1], (offer_id, "紫色飞星", "supplement"))  # 补录的另带 via
         self.assertFalse(w.panel.property("attention"))
         self.assertIsNone(w.owned.missed_row())  # 补录行收掉了
-        # 异变图书馆发放「未解的形态」：「已有筹码」卡片里只留它的补录按钮这一行（没有它时整张卡片收起）
+        # 异变图书馆发放「未解的形态」：一行显示时不为这一行弹出「已有筹码」卡片；全部展开时卡片里有它的补录按钮
+        self.assertTrue(w.owned_card.isHidden())
+        w.set_expanded(True)
         self.assertFalse(w.owned_card.isHidden())
         self.assertFalse(w.granted_row.isHidden())
         self.assertEqual(w.chip_grid.names(), ["“8面”骰子", "紫色飞星"])

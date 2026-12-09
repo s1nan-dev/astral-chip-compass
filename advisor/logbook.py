@@ -116,8 +116,9 @@ SOURCES = frozenset({"levelup", "shop", "task"})
 # 键一致（tests 核对）
 DIFFICULTY_SOURCES = frozenset({"result", "match_found", "team_room", "create_room", "custom_room", "cap", "rows"})
 # 已有筹码的来路（offer 记录顶层 owned_sources 的每一项、结束记录的同名项），和 session.core.CHIP_SOURCE_LABEL 的键一致
-# （tests 核对）：三选一选的、漏记补录、补录、补录时标了不经三选一、玩家手改、面板头一次读到、启动参数给的
-OWNED_SOURCES = frozenset({"pick", "missed", "added", "direct", "manual", "panel", "given"})
+# （tests 核对）：三选一选的、漏记补录、补录、补录时标了不经三选一、玩家手改、面板头一次读到、启动参数给的、按画面读数自动记下
+# 的地图发放
+OWNED_SOURCES = frozenset({"pick", "missed", "added", "direct", "manual", "panel", "given", "map"})
 # 这次三选一的来源是怎么定的（offer 记录的顶层 source_by、source 记录里的 by），和 selection.SOURCE_BY 的键一致（tests
 # 核对）：自己的升星横幅、星数、购买窗、概率行认出是任务、拿不准
 SOURCE_BYS = frozenset({"banner", "stars", "shop_window", "rows", "guess"})

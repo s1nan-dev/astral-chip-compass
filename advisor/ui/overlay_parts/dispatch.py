@@ -1,4 +1,4 @@
-"""识别事件的先后和分派：事件的序号（认出晚到的旧事件），以及按种类交给 EventRouter 的处理（EventHandlers，21 种事件各自的
+"""识别事件的先后和分派：事件的序号（认出晚到的旧事件），以及按种类交给 EventRouter 的处理（EventHandlers，22 种事件各自的
 处理函数）。事件种类的名字在 state.py。
 
 这里是编排：处理函数写三选一显示期间的状态（state.LiveState）、一次性提示（state.Message）、提示行的状态（NoticeModel），调用
@@ -24,6 +24,7 @@ from .state import (
     EV_GAME_OVER,
     EV_HERO_NEEDED,
     EV_IDLE,
+    EV_MAP_GRANTED,
     EV_MAP_READ,
     EV_MISSED_PICK,
     EV_NEWGAME,
@@ -45,6 +46,7 @@ from .state import (
 )
 from .wording import (
     CONTEND_TITLE,
+    MAP_GRANTED,
     MAP_READ,
     NEWGAME_TEXT,
     PANEL_FIXED,
@@ -61,7 +63,7 @@ def _seq(ev) -> int:
 
 
 class EventHandlers:
-    """21 种识别事件各自的处理函数（on_ 加事件种类）；EventRouter 按种类调用。"""
+    """22 种识别事件各自的处理函数（on_ 加事件种类）；EventRouter 按种类调用。"""
 
     def __init__(self, *, db, session, lock, live, message, notice_model, advice, owned, offers, eggs, notices,
                  flash, waiting_text, newgame_notice, refresh, report_game=None, report_table=None):
@@ -308,6 +310,16 @@ class EventHandlers:
         if name:
             self.flash(lang.t(MAP_READ.format(map=names.map_in(self.db, name))), "recog")
 
+    def on_map_granted(self, ev, was_live: bool, was_kind: str):
+        """读到地图上的线索数、自动记下了地图发放的筹码（Session.on_clues）：一次性提示一句（同补录的结果，算「已有筹码」
+        的事，FLASH_MS 后收起；一行显示时在摘要里，不为它弹出卡片）。已有筹码由处理完的那次刷新按 Session 画，「地图发放的
+        筹码」那一行随之换成转变方向的几个按钮。"""
+        chip = getattr(ev, "chip", None)
+        if not chip:
+            return
+        count = int(getattr(ev, "count", 0) or 0)
+        self.flash(lang.t(MAP_GRANTED.format(chip=names.chip_in(self.db, chip), n=count)), "owned")
+
     def on_source_settled(self, ev, was_live: bool, was_kind: str):
         """三选一关掉以后补准了来源：交给推荐日志，记在那一次三选一用过的编号上（不显示，见 OfferLog.on_source_settled）。"""
         self.offers.on_source_settled(ev)
@@ -485,6 +497,7 @@ class EventRouter:
             EV_PANEL_READ: handlers.on_panel_read,
             EV_PANEL_TAB: handlers.on_panel_tab,
             EV_MAP_READ: handlers.on_map_read,
+            EV_MAP_GRANTED: handlers.on_map_granted,
             EV_SOURCE_SETTLED: handlers.on_source_settled,
             EV_TABLE: handlers.on_table,
             EV_UNADVISED: handlers.on_unadvised,

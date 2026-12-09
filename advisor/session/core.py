@@ -95,6 +95,9 @@ CHIP_SOURCE_LABEL = {
     "pick": "筹码三选一", "panel": "「查看筹码」面板", "manual": "手动输入", "missed": "补录（未检测到选择）",
     "added": "补录", "direct": "补录（不经三选一获得）",
     "given": "启动参数",
+    # 地图按画面上的读数发放、程序自动记下的（异变图书馆收集到线索后全员获得的未解的形态，见 Session.on_clues）：
+    # 不是三选一，也不是用户补录
+    "map": "地图发放",
 }
 
 # 状态行提示的不支持情况（Session.unsupported），按这个顺序显示。文字写明影响和处理方法
@@ -230,6 +233,8 @@ class Session:
         self._contend_on = False
         self._contend_gone = 0
         self._contend_key = None
+        # 按线索发放的会转变的筹码（_clue_sources）：（资料库, [(筹码名, 发放它的地图, 它能转变成的筹码)]），按资料库算一次
+        self._clue_cache: tuple | None = None
 
     def __setattr__(self, name: str, value) -> None:
         """状态字段（_FIELD_HOLDERS）各自放在 self.game / self.pending 等对象上，直接写到 Session 上时报错：
@@ -748,6 +753,11 @@ class Session:
         g.owned_sources = {n: (g.owned_sources.get(n) if n in before else "manual") for n in owned}
         g._panel_seen &= set(owned)
         g.direct &= set(owned)  # 不在已有筹码里的（「×」移出的）跟着去掉
+        gone = set(before) - set(owned)
+        for chip, _maps, targets in self._clue_sources():
+            if g._clue_granted is None and gone & ({chip} | targets):
+                # 用户移出了按线索发放的筹码（或它转变成的）：这一局不再按线索数自动记回来（on_clues）
+                g._clue_granted = chip
         g.missed_offer = None  # 用户手改过已有筹码，漏记的提示就不用再显示了
         g.unrecorded = 0
         g.panel_needed = False
@@ -1487,10 +1497,14 @@ class Session:
         """第①层：在加载画面上读到了完整的地图名。只在地图未知时采用。
 
         本局已结束后读到的是下一局的加载画面（上一局的地图已知、手动指定过时也是）：留给下一局（_next_map），
-        下一局第一次对局内读数时用上。"""
+        下一局第一次对局内读数时用上。
+        还没有对局状态时（刚打开、新的一局刚开始，还没读到轮次、星数、三选一等）也一样先留着，不直接写进这一局：
+        整幅画面的文字里有完整的地图名，不一定是加载画面（例如登录后弹出的公告上活动地图的页签和宣传图），直接写进
+        settings.map 会让对局外的画面当成有一局在进行，接着认出主菜单就判成「本局已结束」。真的加载画面之后紧接着就是
+        对局画面，第一次对局内读数时照样用上；之前先认出了主菜单、房间等对局外画面的，这一笔作废（offgame.on_out_of_game）。"""
         if name not in self.db.maps:
             return None
-        if self.game.game_over:
+        if self.game.game_over or not self.has_game_state:
             self.pending._next_map = (name, "loading")
             return None
         if not self.wants_loading:
@@ -1687,6 +1701,69 @@ class Session:
         self.game.progress_cap, self.game._cap_pending = cap, None
         self._difficulty_changed()
         return self._event("status")
+
+    # ------------------------------------------------------------ 地图按线索发放的筹码
+
+    def _clue_sources(self) -> list[tuple[str, frozenset, frozenset]]:
+        """会转变的发放筹码（data.transform_sources，异变图书馆的未解的形态）：[(筹码名, 发放它的地图, 它能转变成的筹码)]。
+        按资料库算一次（识别流程每次调完记账都要问 wants_clues，不每次都翻一遍筹码表）。"""
+        cache = self._clue_cache
+        if cache is None or cache[0] is not self.db:
+            items = [(n, frozenset(self.db.chips[n].maps or ()), frozenset(transform_targets(self.db, n)))
+                     for n in transform_sources(self.db) if n in self.db.chips]
+            cache = self._clue_cache = (self.db, items)
+        return cache[1]
+
+    def _clue_chip(self) -> str | None:
+        """读到线索时要自动记下的筹码：当前地图发放的会转变的筹码（收集到 1 条线索后全员各获得 1 个，不经三选一），本局
+        没结束、已有筹码里没有它、也没有它转变成的（已经转变过了），这一局也还没自动记过（记过以后用户「×」移出的不再加回来）。
+        不要时为 None。"""
+        g = self.game
+        map_name = self.settings.map
+        if g.game_over or g._clue_granted is not None or not map_name:
+            return None
+        owned = self.settings.owned
+        for chip, maps, targets in self._clue_sources():
+            if map_name in maps and chip not in owned and not any(t in owned for t in targets):
+                return chip
+        return None
+
+    @property
+    def wants_clues(self) -> bool:
+        """要读画面右上角的线索数（on_clues）：当前地图有按线索发放、还没记下的筹码（_clue_chip）。"""
+        return self._clue_chip() is not None
+
+    def on_clues(self, clues: int | None) -> Event | None:
+        """画面右上角「线索：N/5」读到的已收集线索数 N（读不到时传 None）。异变图书馆收集到 1 条线索后全员各获得 1 个
+        未解的形态（地图事件直接发放，不经三选一），程序看不到发放的那一刻，按线索数推：连续两次读到同一个不小于 1 的数，就把
+        它记进已有筹码（来源记为地图发放 map），发 map_granted（chip 是记下的筹码，count 是线索数），悬浮窗据此提示一句。
+        读到 0、读不到的不记；不要读的时候（_clue_chip 为 None：别的地图、本局已结束、已有它或它转变成的、这一局已经自动记过）
+        什么都不做。
+        不走补录（add_chip）：补录会抵掉一个待补录的升星（unrecorded），地图发放的筹码和升星无关，不能抵；也不进不经三选一的
+        记号（direct）：剩余三选一次数本来就不算地图发放的筹码（Chip.granted）。"""
+        if clues is None:
+            return None
+        g = self.game
+        chip = self._clue_chip()
+        if chip is None:
+            g._clue_pending = None
+            return None
+        clues = int(clues)
+        if g._clue_pending != clues:
+            g._clue_pending = clues
+            return None
+        if clues < 1:
+            return None
+        self._edits += 1
+        self.settings.owned.append(chip)
+        g.chip_sources[chip] = "map"
+        g.owned_sources[chip] = "map"
+        g._clue_granted, g._clue_pending = chip, None
+        # 不清新一局的撤销点（_recorded）：这是程序自己推出来的，对局中途误判了新一局、地图又马上认出来时，线索本来就不少于 1，
+        # 几秒内就会记下，清掉的话用户来不及撤销
+        self.trace("clue_granted", chip=chip, clues=clues, map=self.settings.map)
+        self.save()
+        return self._event("map_granted", chip=chip, count=clues, map=self.settings.map)
 
     @property
     def progress_pending(self) -> bool:
@@ -2969,6 +3046,8 @@ class WatchHints:
     wants_table: bool = False
     # 选转变方向的竞争界面显示着（Session.contend_visible）：这一帧没看到它时识别流程告诉记账（Session.on_contend_gone）
     contend: bool = False
+    # 要读画面右上角的线索数（Session.wants_clues）：识别流程在每一轮读数里多排一项 clues
+    wants_clues: bool = False
 
     @classmethod
     def of(cls, session, seen=None) -> WatchHints:
@@ -2993,4 +3072,5 @@ class WatchHints:
             game_quiet=session.game_quiet is True,
             wants_table=session.wants_table,
             contend=getattr(session, "contend_visible", False) is True,
+            wants_clues=getattr(session, "wants_clues", False) is True,
         )

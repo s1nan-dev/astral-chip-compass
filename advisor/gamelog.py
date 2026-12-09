@@ -21,7 +21,9 @@ Session 记下的每一条（格式与 Session.recent_events 相同：time 精�
   FrameProcessor._round_quick）、read:round_crop 轮次被挡住时在标记左边那一小块认出的数（round，是手上的轮次或
   往前一轮时交给记账；别的数不交、另有 held 为 true，等完整读确认）、read:progress 进度条（那一块和上次认字时一样、
   不认字沿用上次读数的另有 reused 为 true，见 FrameProcessor._read_progress）、read:cap_rejected 不采用的进度上限
-  （cap 格数、当时认的地图 map、本局难度的依据 difficulty，同一个数只记一次，见 Session._reject_cap）、
+  （cap 格数、当时认的地图 map、本局难度的依据 difficulty，同一个数只记一次，见 Session._reject_cap）、read:clues
+  异变图书馆右上角的线索数（clues，读不出为 null；只在记账要时读，见 FrameProcessor._read_clues）、read:clue_granted
+  按线索数自动记下地图发放的筹码（chip、clues、map，见 Session.on_clues；同时发 map_granted 事件）、
   read:hero 角色、read:stars 星数（how 为「头像」「全员相同」
   「名字」）、read:coins 星币数（coins、reason 读不出的原因、text、score）、read:own_by_name 头像认不出时按本局记住的名字
   找自己那一行（row 为找到的行或 null，reason 为找不到或不读的原因；不写名字）、read:players 玩家列表和队友、
@@ -64,7 +66,7 @@ Session 记下的每一条（格式与 Session.recent_events 相同：time 精�
   出来的原因（why：stopped / noisy / slow / error，量出来时为空串，见 ui/overlay_parts/ocr_check.py 的 OcrCheck）。
 下面这些种类和字段（status 的 changed、read:select 的 rarity、partial、how 和 fast_miss、advice 的 raw 和 places、read:coins、
 read:own_by_name、read:stars 的 how 为「名字」、read:hud 的 mark 和 how、read:progress 的 reused、read:round_crop、
-read:select_rejudged、read:select_zero、
+read:select_rejudged、read:select_zero、read:clues、read:clue_granted、map_granted、
 read:panel 的 page 和 arrows、read:select_hidden、read:rejoined、read:menu_idle、read:finish_look、capture、layer、grab_stats、
 recog_stats、
 download_stats、

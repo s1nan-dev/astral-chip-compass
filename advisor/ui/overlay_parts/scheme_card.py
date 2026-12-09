@@ -306,7 +306,9 @@ class SchemeCard:
         return picks
 
     def show_granted(self, view) -> None:
-        granted = self.granted_of(self.db, view.map, view.owned)
+        """地图发放、还没记录的筹码那一行（补录按钮）。本局已结束时不显示：打完再补录没有用，一行显示时也不该为它留着
+        「已有筹码」卡片（下一局开始后照常提示）。"""
+        granted = [] if view.game_over else self.granted_of(self.db, view.map, view.owned)
         key = (view.map, tuple(granted))
         if key != self.granted_shown:
             self.granted_shown = key

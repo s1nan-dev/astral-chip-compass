@@ -134,6 +134,11 @@ def on_out_of_game(s, screen):
     map_name = map_name if map_name in s.db.maps else None
     rounds = getattr(screen, "rounds", None)
     rounds = rounds if isinstance(rounds, int) and not isinstance(rounds, bool) and rounds > 0 else None
+    if s.pending._next_map is not None and s.pending._next_map[1] == "loading":
+        # 之前在整幅文字里读到、先留着的地图名（Session.on_loading）：加载画面之后紧接着是对局画面，不会再回到这些画面；
+        # 先认出了这些画面的，那一笔多半是公告、活动页上的地图名，作废
+        s.pending._next_map = None
+        s.trace("loading_map_dropped", screen=kind)
     if not s.has_game_state:
         s.game._in_game_seen = False  # 下一次对局内读数开始的那一局，就是这些读数所属的一局
         s.game._outside_seen = True

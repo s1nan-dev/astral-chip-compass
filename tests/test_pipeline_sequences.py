@@ -47,6 +47,10 @@ START_HERO = "邦妮"  # 故意设错，看能不能自动改对
 HERO = "芬妮"
 MAP = "异变图书馆"
 CAP = 17  # 这一局的进度上限（进度条上的红叉）
+# 这一局右上角的线索数：214219 之前读到 0，214219 读到 1（回放时这一张上读了两次），214919 起读到 3、215027 起读到 4。
+# 在 CLUE_GRANTED_AT 那一张上连着两次读到 1，记下未解的形态（地图发放），之后的推荐里都有它
+CLUE_CHIP = "未解的形态"
+CLUE_GRANTED_AT = "214219"
 
 
 def _labels(name: str) -> dict:
@@ -422,16 +426,33 @@ class RealGameReplayTest(unittest.TestCase):
 
     # ------------------------------------------------------------ 记账
 
+    def owned_now(self, name: str) -> list[str]:
+        """拍 name 那一刻程序记着的已有筹码：标注（游戏「查看筹码」面板上的）加上读线索数自动记下的未解的形态。
+        这局截图早于这枚筹码加入游戏，面板上没有它；程序照现在的规矩，读到线索以后记下（见 test_clue_chip_recorded），
+        记下时已有的几个排在它前面。"""
+        owned = list(LABELS[name]["owned"])
+        if name[9:15] > CLUE_GRANTED_AT:
+            owned.insert(len(self.rec(CLUE_GRANTED_AT)["before"]["owned"]), CLUE_CHIP)
+        return owned
+
     def test_owned_passed_to_advice(self):
-        """每次三选一传进推荐的已有筹码和标注一致（选中的、替用户补录的、面板读到的都记上），
-        星数增加都有对应的三选一，不提示补录。"""
+        """每次三选一传进推荐的已有筹码和标注一致（选中的、替用户补录的、面板读到的都记上；读线索数记下的见
+        owned_now），星数增加都有对应的三选一，不提示补录。"""
         for name in self.selects():
             if LABELS[name]["scene"] != "chip_select":
                 continue
             with self.subTest(file=name):
-                self.assertEqual(list(self.records[name]["advice"].state.owned), LABELS[name]["owned"])
-        final = [*LABELS[find("215027")]["owned"], "金色飞星"]
+                self.assertEqual(list(self.records[name]["advice"].state.owned), self.owned_now(name))
+        final = [*self.owned_now(find("215027")), "金色飞星"]
         self.assertEqual(self.session.settings.owned, final)
+
+    def test_clue_chip_recorded(self):
+        """右上角的线索数（真的 read_clues）：之前读到 0 时不记，CLUE_GRANTED_AT 那一张上连着两次读到 1 时记下未解的形态，
+        整局只记这一次（之后读到 3、4 不再记）；来源是地图发放。"""
+        granted = self.all_events("map_granted")
+        self.assertEqual([(at, ev.chip, ev.count) for at, ev in granted], [(CLUE_GRANTED_AT, CLUE_CHIP, 1)])
+        self.assertNotIn(CLUE_CHIP, self.rec(CLUE_GRANTED_AT)["before"]["owned"])
+        self.assertEqual(self.session.game.owned_sources[CLUE_CHIP], "map")
         self.assertEqual(self.all_events("unrecorded_gain"), [])
         self.assertEqual(self.all_events("pick_reverted"), [])
 

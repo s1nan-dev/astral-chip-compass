@@ -6,6 +6,7 @@
            靠标记读到的数也在这一小块上核对一次，读出另一个数时按读不出处理
   任务栏   点开后列出若干条任务，如「击倒魔法茶壶 0\\3」
   地图标记  某些地图常驻的文字，如异变图书馆右上的「线索：0/5」
+  线索数   异变图书馆右上「线索：N/5」里的 N（read_clues：固定位置的一小块只认字，记账要时才读）
   地图名   加载画面上的完整地图名（还没有实机样本，只做保守的精确匹配）
   畸变组件  选角前公布的本局组件（还没有实机样本，只认整段文字恰好是组件名的，见 read_pregame）
   对局外画面 结算页、匹配成功页、房间、奖励页、主菜单的种类和上面的难度、地图（解析在 screens.py，复用这里的文字识别结果）
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 import cv2
@@ -823,6 +825,90 @@ def read_round_info(img: np.ndarray, retry: bool = True) -> RoundRead:
 def read_round(img: np.ndarray) -> int | None:
     """只读左上角的轮次（read_round_info 的读数）。收 Frame 或 ndarray。"""
     return read_round_info(img).value
+
+
+# 异变图书馆右上角「线索：N/5」里「N/5」那一块（界面单位，左右按离画面右边缘的距离，上下按离上边缘的距离）。
+# 量自 samples/extra 里的 20261209_hud_clues_0of5.png（2000x1100 的对局画面，浅色纸底深色字）：缩放到 1000x563～3840x2160 的
+# 十种大小，只裁「N/5」这一块读出来都是「075」（斜杠读成「7」，个别读成「015」），置信度 0.82～0.98（放大 1.25 倍、
+# 原样两种大小）；连「线索：」一起裁时「线索」常读成「线」「线素」「维」，缩小 0.75 倍时置信度低到 0.62，所以只裁数字。
+# 繁体界面写「線索」，数字部分一样。
+CLUE_LEFT, CLUE_RIGHT = 330.0, 225.0  # 离右边缘
+CLUE_TOP, CLUE_BOTTOM = 8.0, 72.0  # 离上边缘
+CLUE_MAX = 5  # 线索最多几条
+# 线索数那一块的识别置信度至少这么多。比轮次（MARK_REC_MIN）低：直播画面上截的「1/5」「3/5」「4/5」（samples/extra 里的
+# 20261209_stream_clues_*.png，压缩过）只裁数字读成「175」「375」「475」，置信度 0.72～0.88；整窗截图的「0/5」是 0.82～0.98。samples 里一局异变图书馆的
+# 实机截图（3840x2054，20261002_21*_real.jpg）读成「075」「175」「375」「475」，多数 0.8 以上，被别的界面压住时有 0.59～0.75 的，
+# 也有多读一位（「0753」「4753」）、少读一位（「07」）的，这些都不采用。
+# 要严防的只有把 0 读成 1 以上（会提前记下筹码）：样本里第一位数字从没读错过，门槛再高也挡不住第一位读错、只会让压缩过的
+# 画面读不出。误读靠别的几样挡：两种大小读出同一个数、读数合「N/5」的样子（clue_value）、记账连着两次读到同一个数才采用
+# （Session.on_clues）
+CLUE_REC_MIN = 0.6
+# 「N/5」读成的一段：数字和像斜杠的字（斜杠常读成「7」「1」「0」「/7」，也可能读成「l」「I」「|」或漏掉）
+_CLUE_RUN = re.compile(r"[0-9/lI|\\]+")
+
+
+def clue_value(text: str) -> int | None:
+    """读到的「线索：N/5」那一段文字里已收集的线索数 N（0～CLUE_MAX），对不上时为 None。全角字符按半角算，空白去掉；
+    有冒号时只看冒号后面（前面是「线索」两个字，常读成「线」「线素」「红」），取最后一段数字和像斜杠的字连成的串，
+    其中的数字要是 2～3 位、末位是 5：第一位是 N（样本里一直读对），中间那一位是斜杠读成的，不管是什么都不看
+    （「075」「015」「005」都是 0，「15」「175」是 1，「3/75」是 3，「405」是 4）。
+    串里认出了像斜杠的字时，它前面只能有一位数字：裁的那一块偏左、带进了冒号时，冒号会读成「1」（「0/5」读成「10/5」），
+    照第一位取就把 0 当成了 1，这种两位的按对不上处理。"""
+    text = re.sub(r"\s", "", unicodedata.normalize("NFKC", text or ""))
+    text = re.split(r"[:：]", text)[-1]
+    runs = _CLUE_RUN.findall(text)
+    run = runs[-1] if runs else ""
+    digits = re.sub(r"[^0-9]", "", run)
+    if not 2 <= len(digits) <= 3 or not digits.endswith("5"):
+        return None
+    slash = re.search(r"[/lI|\\]", run)
+    if slash is not None and len(re.sub(r"[^0-9]", "", run[:slash.start()])) != 1:
+        return None
+    value = int(digits[0])
+    return value if value <= CLUE_MAX else None
+
+
+def clue_box(w: int, h: int) -> tuple[float, float, float, float]:
+    """「N/5」那一块在 w x h 的画面上的像素位置（x0, y0, x1, y1）。界面靠右上角摆放，按离右边缘的界面单位算。"""
+    unit = ui_scale(w, h)
+    return max(0.0, w - CLUE_LEFT * unit), CLUE_TOP * unit, max(0.0, w - CLUE_RIGHT * unit), min(float(h), CLUE_BOTTOM * unit)
+
+
+def read_clues_crop(img: np.ndarray, box: tuple[float, float, float, float], unit: float | None = None) -> int | None:
+    """在 box（这张图上的像素 x0, y0, x1, y1）里只认字、不找字，读「N/5」的 N；读不出、对不上时为 None。收 Frame 或 ndarray。
+    unit 是这块画面的界面缩放（像素 / 界面单位），不给时按整张图的大小算（ui_scale）：游戏画面不是整张图时（例如截图里
+    只占一部分）由调用方给。
+
+    照 read_round_crop 的规矩：原样、放大 1.25 倍两种大小各识别一次，两次都是置信度够（CLUE_REC_MIN）的「N/5」、读数相同
+    才采用；第一次就不合格时不做第二次。"""
+    img = as_frame(img).image
+    h, w = img.shape[:2]
+    x0, y0, x1, y1 = box
+    piece = img[max(0, int(y0)):min(h, int(round(y1))), max(0, int(x0)):min(w, int(round(x1)))]
+    if piece.shape[0] < 4 or piece.shape[1] < 4:
+        return None
+    base = ocr_scale(w, h) * (ui_scale(w, h) / unit if unit else 1.0)
+    values = []
+    for factor in (1.0, 1.25):
+        scale = base * factor
+        interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+        got = recognize_only(cv2.resize(piece, None, fx=scale, fy=scale, interpolation=interp))
+        if not got:
+            return None
+        value = clue_value(got[0][0])
+        if value is None or got[0][1] < CLUE_REC_MIN:
+            return None
+        values.append(value)
+    return values[0] if values[0] == values[1] else None
+
+
+def read_clues(img: np.ndarray) -> int | None:
+    """读异变图书馆右上角「线索：N/5」里已收集的线索数 N；读不出、对不上时为 None。收 Frame 或 ndarray。
+    只在「N/5」那一块（clue_box）只认字（read_clues_crop）。这张地图以外的画面、被别的界面挡住时那一块多半认不出这个样子，
+    交回 None。"""
+    img = as_frame(img).image
+    h, w = img.shape[:2]
+    return read_clues_crop(img, clue_box(w, h))
 
 
 def read_hud(img: np.ndarray, db: DB, full: bool = True, retry: bool = True) -> Hud:

@@ -1085,6 +1085,50 @@ class OutOfGameTwiceTest(Clocked):
         self.assertFalse(self.s.can_undo_new_game)
 
 
+class StartupLoadingMapTest(unittest.TestCase):
+    """刚打开、还没有对局状态时在整幅文字里读到了完整的地图名（Session.on_loading）：先留给接下来的一局，不直接写进这一局。
+    登录后弹出的公告上有活动地图的页签和宣传图（「异变图书馆（第2期）」），直接写进去会让对局外的画面当成有一局在进行，
+    接着认出主菜单就判成「对局 已结束 · 异变图书馆」。真的加载画面之后紧接着是对局画面，第一次对局内读数时照样用上；
+    先认出了主菜单等对局外画面的，留着的那一笔作废。"""
+
+    MENU = screen("main_menu")
+
+    def setUp(self):
+        self.t = 1000.0
+        self.s = Session(DB, Settings(hero=HERO))  # 角色是上次存下的，这一局还没认出过
+        self.s._clock = lambda: self.t
+
+    def test_announcement_then_menu(self):
+        s = self.s
+        self.assertIsNone(s.on_loading("异变图书馆"))
+        self.assertIsNone(s.settings.map)
+        self.assertFalse(s.has_game_state)
+        self.assertEqual(s.pending._next_map, ("异变图书馆", "loading"))
+        self.assertIsNone(s.on_out_of_game(self.MENU))
+        self.t += 1.5
+        self.assertIsNone(s.on_out_of_game(self.MENU))
+        self.assertFalse(s.game.game_over)
+        self.assertIsNone(s.game_over_info)
+        self.assertIsNone(s.pending._next_map)
+        self.assertIsNone(s.settings.map)
+
+    def test_loading_then_game(self):
+        s = self.s
+        self.assertIsNone(s.on_loading("龙宫游乐园"))
+        self.assertIsNone(s.settings.map)
+        s.on_hud(hud(1))
+        self.assertEqual((s.settings.map, s.settings.map_source), ("龙宫游乐园", "loading"))
+        self.assertIsNone(s.pending._next_map)
+
+    def test_in_game_loading_applies_directly(self):
+        """已经有对局状态（例如中途打开、先读到了轮次）时，加载画面上的地图名照旧直接用上。"""
+        s = self.s
+        s.on_hud(hud(3))
+        self.assertTrue(s.has_game_state)
+        self.assertEqual(s.on_loading("龙宫游乐园").kind, "status")
+        self.assertEqual(s.settings.map, "龙宫游乐园")
+
+
 class MainMenuTest(Clocked):
     """对局中途回到主菜单（中途退出、断线）：和房间一样，对局状态还在时隔一会儿、20 秒内连续两次读到才结束本局，依据
     「检测到主菜单」；只读到一次就回到了对局画面的不算。之后连续两次读到的轮次不比离开时小、中间没读到别的对局外画面、

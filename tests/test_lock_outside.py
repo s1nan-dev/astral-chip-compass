@@ -605,6 +605,8 @@ class HintsTest(Flow):
         "wants_table": lambda s, seen: s.wants_table,
         # 选转变方向的竞争界面显示着、还没按关掉处理（看不到它的帧才交给记账数着，见 tests/test_contend.py）
         "contend": lambda s, seen: s.contend_visible,
+        # 要读线索数（当前地图有按线索发放、还没记下的筹码，见 tests/test_clues.py）
+        "wants_clues": lambda s, seen: s.wants_clues,
     }
 
     def assert_matches(self, session, seen=None):

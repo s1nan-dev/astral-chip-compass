@@ -120,6 +120,7 @@ class SessionMapSchemeTest(unittest.TestCase):
         self.assertIsNone(s.take_map_switch())
         self.assertIsNotNone(s.on_select_screen())  # 选角界面：新的一局（可以撤销）
         self.assertFalse(s.game.map_scheme_off)
+        s.game.seen_hero = HERO  # 新的一局在选角界面认出了角色，加载画面上的地图名直接用上
         s.on_loading(LONG)
         self.assertEqual(s.take_map_switch(), SchemeChoice(k.u, k.l1, LONG))
         self.assertTrue(s.undo_new_game())
@@ -130,7 +131,10 @@ class SessionMapSchemeTest(unittest.TestCase):
         self.assertFalse(fresh.has_game_state)
         self.assertFalse(fresh.stop_map_scheme())
         self.assertFalse(fresh.game.map_scheme_off)
-        fresh.on_loading(LONG)
+        fresh.on_loading(LONG)  # 还没有对局状态：地图先留着，第一次对局内读数时用上
+        self.assertIsNone(fresh.settings.map)
+        fresh._entered_game()
+        self.assertEqual(fresh.settings.map, LONG)
         self.assertEqual(fresh.scheme_choice().used, k.l1)
 
     def test_undo_keeps_told(self):
@@ -157,6 +161,7 @@ class SessionMapSchemeTest(unittest.TestCase):
         self.assertIsNone(s.take_map_switch())
         s.new_game()
         self.assertEqual(s.scheme_choice(), SchemeChoice(k.u, k.u, None))
+        s.game.seen_hero = HERO  # 新的一局认出了角色
         s.on_loading(LONG)
         self.assertEqual(s.take_map_switch(), SchemeChoice(k.u, k.l1, LONG))
 
@@ -413,6 +418,7 @@ class OverlayMapSchemeTest(unittest.TestCase):
 
         with w.lock:
             self.session.new_game()
+            self.session.game.seen_hero = HERO  # 新的一局认出了角色
             self.store.set_current(HERO, k.u.id)
         w.refresh()
         self.assertFalse(self.session.game.map_scheme_off)
@@ -445,6 +451,7 @@ class OverlayMapSchemeTest(unittest.TestCase):
         self.assertFalse(w.revert_map_scheme())
         with w.lock:
             self.session.new_game()
+            self.session.game.seen_hero = HERO  # 新的一局认出了角色
         w.refresh()
         self.recognize(LONG)
         self.assertEqual(w.scheme_box.currentText(), "L1")
@@ -547,6 +554,7 @@ class SchemeMapNoticeTest(unittest.TestCase):
         self.assertIsNone(self.row())
         with w.lock:
             self.session.new_game()
+            self.session.game.seen_hero = HERO  # 新的一局认出了角色
         w.refresh()
         self.assertIsNone(self.row())
         self.recognize(LONG)

@@ -60,8 +60,8 @@ from .coins import read_own_coins
 from .esc_menu import esc_menu_visible
 from .frame import Frame, as_frame
 from .hero import new_heroes, read_hero, save_template
-from .hud import (Hud, is_select_screen, mutator_catalog, progress_look, read_hud, read_pregame, read_progress,
-                  read_round_crop, same_progress_look, task_panel_visible)
+from .hud import (Hud, is_select_screen, mutator_catalog, progress_look, read_clues, read_hud, read_pregame,
+                  read_progress, read_round_crop, same_progress_look, task_panel_visible)
 from .pick_watch import PickWatch
 from .screens import MAIN_MENU
 from .stars import MissingTemplates, name_key, read_own_stars, read_own_stars_by_name, read_players
@@ -176,8 +176,8 @@ MENU_TRIP_MS = 10000
 MENU_FLAP_MS = 60000
 MENU_FLAPS = 3
 # 两开时另一路三选一显示着时让路的几项（都要做文字识别，和三选一那一路排队用同一个识别引擎）：读轮次和便宜的那一眼、选角界面
-# 判断（连同不在对局里时看的那一眼）、读队友、存立绘模板、读进度条、离开对局后的整幅识别。认角色、读星数是模板比对，照旧做
-# （读星数那一项不连带读星币、不按名字找自己）
+# 判断（连同不在对局里时看的那一眼）、读队友、存立绘模板、读进度条（连同记账要时读的线索数）、离开对局后的整幅识别。认角色、
+# 读星数是模板比对，照旧做（读星数那一项不连带读星币、不按名字找自己）
 OCR_STEPS = frozenset({"round", "peek", "pick", "glance", "teammates", "template", "progress", "loading"})
 # settle 用同一幅画面最多接着处理几帧（一轮读数最多七项，再加离开对局后的整幅识别；改坏了也不会一直转下去）
 SETTLE_MAX = 20
@@ -1830,8 +1830,8 @@ class FrameProcessor:
         各项：round 读轮次（地图未知时连任务栏，见 _read_hud）；peek 轮次被挡住时便宜地看一眼（_peek_round）；pick 读不到
         轮次时认选角界面和对局外画面（_read_pick）；glance 不在对局里时隔 select_ms 看一眼，同 pick 但不顺带排读星数；
         hero 按间隔认角色；stars 读星数（读星币的那一拍连同星币、头像认不出时
-        按名字找自己；ocr 为假时这两样不做，见 _idle_reads 的让路）；teammates 读队友；template 存立绘模板；progress 读进度条；
-        loading 离开对局后的整幅识别。
+        按名字找自己；ocr 为假时这两样不做，见 _idle_reads 的让路）；teammates 读队友；template 存立绘模板；progress 读进度条
+        （记账要线索数时同一帧接着读，_read_clues）；loading 离开对局后的整幅识别。
         出错时照样报出（_failed），也算读过（花了时间）：读轮次、认选角界面出错时后面几项不排，这一轮作废；别的项出错，
         下一帧接着做下一项。"""
         try:
@@ -1854,6 +1854,9 @@ class FrameProcessor:
                 return self._save_template(frame, events)
             if step == "progress":
                 self._read_progress(frame, events, now=now)
+                if self._hint().wants_clues:
+                    # 同一帧接着读线索数（只认一小块的字，便宜）：不另占一帧，一轮的项数和先后不变；出错只作废这一样
+                    self._safe("clues", self._read_clues, frame, events)
                 return True
             return self._check_loading(frame, now, events)
         except Exception as e:  # noqa: BLE001  一项出错不能作废整帧（同 _safe）
@@ -1967,6 +1970,7 @@ class FrameProcessor:
         self._round_seen(now)
         if not in_select:
             # 在对局里：先认角色再读星数（认出角色后才能在玩家列表里找到自己那一行），再读队友、存立绘模板、读进度条
+            # （记账要时连同线索数，见 _read_step）
             self._hud_rest = ["hero", "stars", "teammates", "template", "progress"]
         return read
 
@@ -2298,6 +2302,15 @@ class FrameProcessor:
         _read_progress）。只在其余几条都满足、要沿用的那次读到了红叉时才问，平时不多进锁。"""
         with self.lock:
             return bool(getattr(self.session, "wants_progress_cap", True))
+
+    def _read_clues(self, img: Frame | np.ndarray, events: list[Event]) -> None:
+        """读画面右上角「线索：N/5」里的线索数（hud.read_clues），交给记账（Session.on_clues：连读两次同一个不小于 1 的数
+        就自动记下地图发放的筹码）。只在不在三选一时、每一轮读数里读进度条的那一帧、记账要它时（WatchHints.wants_clues：当前
+        地图有按线索发放、还没记下的筹码）读，见 _read_step；记下以后记账不再要，就不读了。不另设间隔：只在一小块上只认字，
+        跟着每一轮读数读就够快。"""
+        clues = _timed("clues", read_clues, img)
+        self._trace("clues", clues=clues)
+        self._call(events, self.session.on_clues, clues)
 
     def _read_hero(self, img: Frame | np.ndarray, now: float, events: list[Event]) -> None:
         self._last_hero = now

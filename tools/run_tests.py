@@ -101,6 +101,7 @@ LIVE = frozenset({"test_window_capture_live", "test_window_layer_live"})
 OCR = frozenset({
     "test_chip_panel",
     "test_chip_select_fast",
+    "test_clues",
     "test_coins",
     "test_cv_threads",
     "test_ocr_lite_switch",

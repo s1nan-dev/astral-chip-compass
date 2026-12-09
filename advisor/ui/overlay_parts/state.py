@@ -29,10 +29,12 @@ EV_TABLE = "table"
 EV_UNADVISED = "unadvised"
 # 异变图书馆选「未解的形态」转变方向的竞争界面：显示着（四个方向的推荐）/ 关掉了。不是三选一，不在 CLOSED 里
 EV_CONTEND, EV_CONTEND_IDLE = "contend", "contend_idle"
+# 读到地图上的线索数、自动记下了地图发放的筹码（Session.on_clues）
+EV_MAP_GRANTED = "map_granted"
 EVENT_KINDS = frozenset({
     EV_ADVICE, EV_UNREADABLE, EV_REFRESHING, EV_HERO_NEEDED, EV_PICKED, EV_MISSED_PICK, EV_IDLE, EV_PICK_REVERTED,
     EV_NEWGAME, EV_GAME_OVER, EV_STATUS, EV_UNRECORDED_GAIN, EV_PANEL_PROMPT, EV_PANEL_READ, EV_PANEL_TAB, EV_MAP_READ,
-    EV_SOURCE_SETTLED, EV_TABLE, EV_UNADVISED, EV_CONTEND, EV_CONTEND_IDLE,
+    EV_SOURCE_SETTLED, EV_TABLE, EV_UNADVISED, EV_CONTEND, EV_CONTEND_IDLE, EV_MAP_GRANTED,
 })
 CLOSED = {EV_IDLE, EV_PICKED, EV_MISSED_PICK}  # 三选一界面关掉时 Session 发的事件
 # 三选一显示期间的事件：按序号（Event.seq）只认最新的。界面线程按新方案、改正后的候选、选好的角色重算的推荐当场就处理，

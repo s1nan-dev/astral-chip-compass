@@ -19,7 +19,7 @@ HISTORY = 400  # 诊断用的最近事件最多留几条
 KINDS = frozenset({
     "advice", "picked", "unreadable", "idle", "missed_pick", "status", "newgame", "game_over", "hero_needed",
     "refreshing", "panel_prompt", "panel_read", "map_read", "pick_reverted", "unrecorded_gain", "panel_tab",
-    "source_settled", "table", "unadvised", "contend", "contend_idle",
+    "source_settled", "table", "unadvised", "contend", "contend_idle", "map_granted",
 })
 # 一次调用 Session 以后取走的提示类事件里，排在这次调用的主要事件前面的几种（见 split_extra）：同一组候选又出现时撤销刚记下
 # 的筹码（pick_reverted），紧接着出现另一次三选一时补发的上一次的结算（picked、missed_pick）。悬浮窗先把它们记到上一次的
@@ -56,6 +56,7 @@ class Event:
     #   不是三选一：不进三选一的次数、推荐日志、选中记录，悬浮窗上不给刷新、改正、补录。owned_unknown、map_source、
     #   difficulty_source 同 advice
     # contend_idle 竞争界面关掉了（连着几帧看不到，Session.on_contend_gone）
+    # map_granted 读到地图上的线索数，自动记下了地图发放的筹码（chip；count 是线索数，map 是地图，Session.on_clues）
     # 以下由 take_events() 取：
     # panel_prompt 进入对局，已有筹码未知：请用户打开「查看筹码」面板
     # panel_read 读到「查看筹码」面板上自己的筹码（owned；count 是没认出的格数），可以关闭面板；
@@ -77,8 +78,8 @@ class Event:
     why: str = ""  # newgame：凭什么判断是新的一局；game_over：凭什么判断本局已结束；unrecorded_gain：星数变化
     offer: list[str | None] = field(default_factory=list)  # missed_pick / hero_needed / picked：三个候选的标准名
     owned: list[str] = field(default_factory=list)  # panel_read：面板上读到的已有筹码
-    map: str | None = None  # map_read
-    count: int = 0  # panel_read：没认出的格数；unrecorded_gain：待补录的筹码数
+    map: str | None = None  # map_read、map_granted
+    count: int = 0  # panel_read：没认出的格数；unrecorded_gain：待补录的筹码数；map_granted：读到的线索数
     undo: bool = False  # newgame：可以撤销
     fixes: list[tuple[str, str]] = field(default_factory=list)  # panel_read：[(原来记下的筹码, 面板上实际的筹码)]
     # newgame：凭哪一类迹象判定的（select 选角界面；round 轮次变小；star 星数变少；hero 角色换了；progress 进度条退回；

@@ -125,6 +125,9 @@ PROMPT_PANEL_RESUME = (
     "识别暂停期间可能开了新的一局，或由游戏代选了筹码：请点击游戏画面左下角的「查看筹码」按钮，打开面板核对已有筹码"
 )
 MAP_READ = "已识别地图：{map}，可以关闭任务栏"
+# 读到地图上的线索数、自动记下地图发放的筹码以后（Session.on_clues 的 map_granted 事件）：一次性提示，FLASH_MS 后收起。
+# {chip} 是筹码名（按界面语言写），{n} 是读到的线索数
+MAP_GRANTED = "已记下地图发放的筹码：{chip}（已收集线索 {n} 条）"
 PANEL_READ = "已识别已有筹码 {n} 个，可以关闭「查看筹码」面板"
 PANEL_UNKNOWN = "（另有 {n} 格无法识别，请点击「已有筹码」卡片中的「补录筹码」按钮补录）"
 # 面板上实际拿到的和三选一时记下的不同（例如思考时间用完，游戏自动选择了最左侧的筹码）：按面板改正选择记录
@@ -227,6 +230,7 @@ RECOG_STARTUP = "识别组件启动失败，正在重试；多次出现请点击
 RECOG_ITEMS = {
     "hud": "轮次",
     "progress": "进度条",
+    "clues": "线索数",
     "hero": "角色",
     "stars": "星数",
     "teammates": "队友",
@@ -695,8 +699,9 @@ UPDATE_DONE = "拾星助手已更新到 {version}。"
 # 刚换上新版本那一条（UPDATE_DONE）下面列的这一版的主要改动（update_done_text）：换上的正是 UPDATE_NEWS_VERSION 这一版时，
 # UPDATE_NEWS 一条一行、前面加「· 」（UPDATE_NEWS_ITEM），最后一行是 UPDATE_NEWS_SOON（空时不写）；版本号对不上（改了版本号、
 # 列表没跟着改）或者列表是空的，只写 UPDATE_DONE 那一句。发版定号时照这一版的发布说明挑几条短的改这几项（软件维护说明「版本号」）
-UPDATE_NEWS_VERSION = "1.4.0"
-UPDATE_NEWS = ("加入樱羽艾玛、二阶堂希罗", "加入异变图书馆的 5 个新筹码", "选择转变方向时也给推荐", "重做 24 名角色的默认推荐")
+UPDATE_NEWS_VERSION = "1.4.1"
+UPDATE_NEWS = ("加入樱羽艾玛、二阶堂希罗", "加入异变图书馆的 5 个新筹码", "选择转变方向时也给推荐", "默认推荐模型优化",
+               "修复登录公告误判成对局已结束")  # 1.4.0 刚发、多数人会从 1.3.x 直接升上来：连同 1.4.0 的要点一起列
 UPDATE_NEWS_ITEM = "· {item}"
 UPDATE_NEWS_SOON = ""  # 即将上线的（例如「即将上线：……」）；这一版不写
 # 刚换上新版本那一条的最后一行（update_done_text，版本号对不对得上 UPDATE_NEWS_VERSION 都写）：从别处下载的人可以到官网的
