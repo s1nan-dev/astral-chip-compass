@@ -1951,7 +1951,8 @@ class Session:
         见 whole_game）；lang 游戏语言（hans 简体、hant 繁体、other 读不到中文标题；还没读到过三选一标题时 None）；
         teammate_reads 队友各行第一次读到的轮次、读了几次才采用；errors 这一局里（从第一次读到对局画面起）程序记了几次错、
         各是什么异常（errors.tally 相减，只有类名）；perf 同一段时间里每帧识别的次数、总毫秒、1 秒以上的帧数，界面卡住半秒
-        以上的次数（perfstats.totals 相减）；self_row 认不出自己是哪一行时最近一次的比对（on_self_row，认出了没有）。
+        以上的次数（perfstats.totals 相减），以及记下这一刻程序占着的内存、句柄数（perfstats.resources：mem_mb、handles、
+        gdi、user，取不到的不出现）；self_row 认不出自己是哪一行时最近一次的比对（on_self_row，认出了没有）。
         每次的（给了 seen 时）：t 离这一局第一次读到对局画面几秒；chip_scores 三张候选的名称匹配程度；shop 这一次是筹码商店
         的购买窗打开的时：价格（读不出为 None）、这次进商店买的第几个。"""
         g = self.game
@@ -1978,7 +1979,8 @@ class Session:
             now = perfstats.totals()
             frame = _minus(now.get("frame"), g._perf_base.get("frame"))
             lag = _minus(now.get("ui_lag"), g._perf_base.get("ui_lag"))
-            out["perf"] = {"frames": frame[0], "frame_ms": frame[1], "slow_frames": frame[2], "ui_stalls": lag[2]}
+            out["perf"] = {"frames": frame[0], "frame_ms": frame[1], "slow_frames": frame[2], "ui_stalls": lag[2],
+                           **perfstats.resources()}
         if g._self_guess is not None and g.own_row is None:
             out["self_row"] = dict(g._self_guess)
         if seen is not None:

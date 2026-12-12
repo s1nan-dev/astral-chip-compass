@@ -29,7 +29,7 @@ teammate_guesses 取），unadvised 的每一项另带 hero_guess、hero_score�
 - 每局（外层，取这一局最后一条带着这一项的记录）：images 识别图片的情况（清单版本、应有几张、本机有几张、缺的文件名，这次
   运行里从 wiki、备用地址下成几张、失败几张）、watch 从第几轮看起、是不是开局以后才看到的、lang 游戏语言、teammate_reads
   队友各行第一次读到的轮次和读了几次才采用、errors 这一局程序记了几次错和异常的类名、window 游戏窗口的分辨率档位和窗口化
-  还是全屏（window_tier，不写精确像素）、perf 每帧识别平均几毫秒、慢的帧和界面卡住的次数；end_reason 没认到结束（end 为
+  还是全屏（window_tier，不写精确像素）、perf 每帧识别平均几毫秒、慢的帧和界面卡住的次数、这一局结束时程序占着的内存和句柄数；end_reason 没认到结束（end 为
   null）时的原因（_end_reason：程序退出、游戏窗口没了、下一局已经开始，分不出时 null）。
 - 每次（offers 的每一项）：t 离这一局第一次读到对局画面几秒、chip_scores 三张候选的名称匹配程度、shown 推荐有没有真的显示在
   悬浮窗上、shop 筹码商店来的那一次的价格和这次进商店买的第几个；state 里另有 after_reroll（这一组是不是刷新出来的）、
@@ -559,12 +559,16 @@ def _errors(raw) -> dict | None:
     return {"count": _count(raw.get("count")), "kinds": dict(pairs[:MAX_ERROR_KINDS])}
 
 
+PERF_KEYS = ("frames", "frame_ms", "slow_frames", "ui_stalls", "mem_mb", "handles", "gdi", "user")
+
+
 def _perf(raw) -> dict | None:
     """识别跑得快不快：frames 这一局识别了几帧、frame_ms 平均每帧几毫秒（取整）、slow_frames 1 秒以上的帧数、ui_stalls 界面
-    卡住半秒以上的次数（门槛见 perfstats.SLOW_MS）。"""
+    卡住半秒以上的次数（门槛见 perfstats.SLOW_MS）；以及这一局最后记下时程序占着的资源：mem_mb 内存（MB）、handles 内核
+    句柄数、gdi、user 两种界面对象数（perfstats.resources；跑了几局以后程序直接没了时，看是哪一样越积越多）。"""
     if not isinstance(raw, dict):
         return None
-    return {key: _count(raw.get(key)) for key in ("frames", "frame_ms", "slow_frames", "ui_stalls")}
+    return {key: _count(raw.get(key)) for key in PERF_KEYS}
 
 
 _GAME_CLEAN = {"images": _images, "watch": _watch, "lang": _lang, "teammate_reads": _teammate_reads,

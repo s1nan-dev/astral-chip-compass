@@ -56,7 +56,7 @@ from PySide6.QtWidgets import (
 
 from .. import hub
 from .. import paths as app_paths
-from .. import sysinfo, unlock
+from .. import perfstats, sysinfo, unlock
 from ..data import DB
 from . import lang, log_error, names, relaunch, theme
 from .glyphs import ICON_SETTINGS, glyph_icon
@@ -495,6 +495,10 @@ class Overlay(QWidget):
             eggs=self.records, notices=self.notices, flash=self._flash, waiting_text=self._waiting_text,
             newgame_notice=self._schedule_newgame_notice, refresh=self.refresh, receive=lambda ev: self.handle(ev),
             batch=self._batch, report_game=self.report_game_over, report_table=self.report_table)
+        # 每分钟的识别记录里记这几个函数的引用计数（perfstats.watch_refs）：refresh 被十几处部件和计时器拿着、从启动到
+        # 退出一直在用，handle、_refresh_now 作对照。计数一段段往下掉，说明有扩展库把它减多了（减到 0 会被提前释放）
+        for name in ("refresh", "handle", "_refresh_now"):
+            perfstats.watch_refs(f"Overlay.{name}", getattr(type(self), name, None))
 
     def _attach_primary(self, primary) -> None:
         """第二张：设置、皮肤、编辑方案、导入/导出、关于、更新、预览图只有一份，都转给第一张。

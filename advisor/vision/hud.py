@@ -345,6 +345,10 @@ def _round_value(text: str) -> int | None:
 
 # 左上角菜单按钮的右边缘、在标记左边裁来只做识别的那一小块见 anchors.MENU_RIGHT / anchors.MARK_CROP
 MARK_REC_MIN = 0.8  # 识别置信度至少这么多
+# 裁出的那一块开头的「0」认成字母「O」时（「O2」）置信度至少这么多。这一块里只有轮次数字，「O」只能是「0」；
+# 认成「O」的那一次置信度本身偏低：森秋幻境繁体界面 1920x1080 的「02」，原样、缩小到 0.75 倍都读成「O2」，0.77～0.81，
+# 放大到 2 倍也一样（0.71～0.81）。照旧要两种大小读出同一个数才采用。
+MARK_REC_MIN_LEADING_O = 0.7
 
 
 def _round_digits(ln: Line, unit: float) -> str:
@@ -715,10 +719,18 @@ def _mark_crop(mark: Line, width: int, height: int) -> tuple[float, float, float
     return x0, y0, x1, y1
 
 
+def _leading_o(text: str) -> bool:
+    """裁出那一块读成了「O」加一位数字（开头的「0」认成了字母，见 MARK_REC_MIN_LEADING_O）。"""
+    return re.fullmatch(r"[Oo]\d", re.sub(r"\s", "", text)) is not None
+
+
 def _crop_digits(text: str, at_menu: bool) -> str:
     """裁出那一块读到的文字里的轮次数字。裁剪的左边贴着菜单按钮时，按钮的边缘偶尔被连带读成「1」「3」「3.」
-    （21:9 梦想号的截图上「09」读成「109」，同 _round_digits）：去掉这个前缀后正好是两位数时去掉它。"""
+    （21:9 梦想号的截图上「09」读成「109」，同 _round_digits）：去掉这个前缀后正好是两位数时去掉它。
+    开头的「0」认成字母「O」时（「O2」）按「0」算（_leading_o）。"""
     text = re.sub(r"\s", "", text)
+    if _leading_o(text):
+        return "0" + text[1:]
     m = re.fullmatch(r"(?:1|3\.?)(\d{2})", text)
     return m.group(1) if m and at_menu else text
 
@@ -726,7 +738,8 @@ def _crop_digits(text: str, at_menu: bool) -> str:
 def read_round_crop(img: np.ndarray, crop: tuple[float, float, float, float]) -> int | None:
     """只在 crop（read_round_info 交回的那一块，这张图上的像素 x0, y0, x1, y1）里只认字、不找字，读轮次数字。
 
-    按两种大小各识别一次，两次都是置信度够高（MARK_REC_MIN）的两位数、合理且相同才采用（名牌、头像压住一部分数字时
+    按两种大小各识别一次，两次都是置信度够高（MARK_REC_MIN；开头的「0」认成「O」时是 MARK_REC_MIN_LEADING_O）的两位数、
+    合理且相同才采用（名牌、头像压住一部分数字时
     两次常常不一致）；第一次就不合格时不做第二次。两次只认字比一遍带找字的识别便宜得多，被挡住时隔一会儿再看一眼用。
     crop 要是同样大小的画面上裁的（窗口大小变了先重新读一次 read_round_info）。收 Frame 或 ndarray。"""
     img = as_frame(img).image
@@ -744,7 +757,8 @@ def read_round_crop(img: np.ndarray, crop: tuple[float, float, float, float]) ->
         if not got:
             return None
         value = _round_value(_crop_digits(got[0][0], at_menu))
-        if value is None or got[0][1] < MARK_REC_MIN:
+        floor = MARK_REC_MIN_LEADING_O if _leading_o(got[0][0]) else MARK_REC_MIN
+        if value is None or got[0][1] < floor:
             return None
         values.append(value)
     return values[0] if values[0] == values[1] else None

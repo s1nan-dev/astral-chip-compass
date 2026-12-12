@@ -62,7 +62,7 @@ app 文件夹里的 ACC.exe（程序本体）由 [Nuitka](https://nuitka.net/) �
 |---|---|---|---|
 | Python（含 libffi、zlib、libmpdec、HACL*、mimalloc） | 3.14.6 | PSF-2.0 及各组件的许可证 | `LICENSES/Python.txt` |
 | Microsoft Visual C++ 运行库 | 14.44 | 微软可再发行组件条款 | `LICENSES/MSVC-runtime.txt` |
-| Nuitka 运行时库 | 4.2.2 | AGPL-3.0 附 Nuitka 运行时库例外 | `LICENSES/Nuitka-runtime.txt` |
+| Nuitka 运行时库 | 4.4.3 | AGPL-3.0 附 Nuitka 运行时库例外 | `LICENSES/Nuitka-runtime.txt` |
 | Zig 运行库（compiler-rt、mingw-w64 CRT） | 0.16.0 | MIT / ZPL-2.1 / Apache-2.0 WITH LLVM-exception | `LICENSES/zig-runtime.txt` |
 | Qt（内含 FreeType、HarfBuzz、libpng、zlib、PCRE2） | 6.11.2 | LGPL-3.0-only 及内含组件的许可证 | `LICENSES/Qt-PySide6.txt`、`LGPL-3.0.txt`、`GPL-3.0.txt` |
 | PySide6 / Shiboken6 | 6.11.2 | LGPL-3.0-only | 同上 |

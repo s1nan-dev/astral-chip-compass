@@ -19,12 +19,21 @@ usage_percent 把两次快照换算成占用；每分钟一条的占用记录和
 
 对局报告另要一局里识别跑得快不快：每帧识别（frame）和界面线程的定时器晚到（ui_lag）这两种另有一份从程序启动起的累计
 （totals：次数、总毫秒、不少于 SLOW_MS 里那个数的次数），take_period 不清它；报告按一局开始和结束时的两份相减。
+
+resources 取这一刻本进程占着的内存、内核句柄、GDI 和 USER 对象数：对局报告每局结束时记一份，take_period 每分钟一条里
+也带（res），跑久了哪一样越积越多看得出来。
+
+watch_refs 登记几个从启动到退出一直在用的 Python 对象（悬浮窗的刷新函数这类），take_period 每分钟一条里带上它们这一刻的
+引用计数（refs，sys.getrefcount 的原值，含登记表自己的一份）。本进程的扩展库（界面库等）要是把某个对象的引用计数减多了，
+它会被提前释放、内存被别的对象占去，之后调用它就会报出莫名其妙的错或者整个程序崩掉；这类问题只能看计数一段段往下掉
+来定位。登记表持有对象的一份引用，只让它晚一次被释放，不改别的行为。
 """
 from __future__ import annotations
 
 import ctypes
 import math
 import os
+import sys
 import threading
 import time
 from ctypes import wintypes
@@ -45,6 +54,7 @@ _since: float | None = None  # 这一段从什么时候算起（第一次记一�
 _cpu_base: dict | None = None  # 上一次取走时的处理器时间（第一次只记基准，cpu 不出现）
 _ui_handle = None  # 主线程的句柄，第一次用时打开一次留着
 _ui_handle_tried = False
+_watched: dict[str, object] = {}  # watch_refs 登记的对象：名字 → 对象（每分钟记一次引用计数）
 
 # 累计（totals）的两种和各自算「慢」的门槛（毫秒）：一帧识别花了 1 秒以上；界面线程的定时器晚到半秒以上（界面卡住了，
 # 悬浮窗这段时间不跟手）。只累计这两种，和 take_period 的分段统计互不影响
@@ -84,6 +94,17 @@ if os.name == "nt":
     _kernel32.GetSystemTimes.argtypes = [ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME),
                                          ctypes.POINTER(wintypes.FILETIME)]
     _kernel32.GetSystemTimes.restype = wintypes.BOOL
+    _kernel32.GetProcessHandleCount.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    _kernel32.GetProcessHandleCount.restype = wintypes.BOOL
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _user32.GetGuiResources.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    _user32.GetGuiResources.restype = wintypes.DWORD
+    try:  # Windows 7 起 kernel32 里有；没有时内存一项不出现
+        _get_memory_info = _kernel32.K32GetProcessMemoryInfo
+        _get_memory_info.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+        _get_memory_info.restype = wintypes.BOOL
+    except AttributeError:
+        _get_memory_info = None
     try:  # Windows 7 起才有；没有时 unbiased_clock 退回 time.monotonic
         _query_unbiased = _kernel32.QueryUnbiasedInterruptTime
         _query_unbiased.argtypes = [ctypes.POINTER(ctypes.c_ulonglong)]
@@ -92,7 +113,75 @@ if os.name == "nt":
         _query_unbiased = None
 else:  # 不是 Windows：不声明，取处理器占用时返回 None，unbiased_clock 用 time.monotonic
     _kernel32 = None
+    _user32 = None
+    _get_memory_info = None
     _query_unbiased = None
+
+
+class _MemoryCounters(ctypes.Structure):
+    """PROCESS_MEMORY_COUNTERS_EX：只用 PrivateUsage（进程自己占着、别的进程不能共用的内存）。"""
+
+    _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t),
+                ("PrivateUsage", ctypes.c_size_t)]
+
+
+# GetGuiResources 的两种：GDI 对象（位图、画刷、字体等）和 USER 对象（窗口、菜单、图标等）。每个进程默认各最多 10000 个，
+# 用光以后再建窗口、画图会失败，程序往往直接没了
+_GR_GDIOBJECTS = 0
+_GR_USEROBJECTS = 1
+
+
+def resources() -> dict:
+    """这一刻本进程占着的资源：mem_mb 自己占着的内存（PrivateUsage，MB，取整）、handles 内核句柄数、gdi GDI 对象数、
+    user USER 对象数。跑久了占着的越来越多、最后程序直接没了时，靠这几个数看是哪一样在涨（对局报告每局结束时记一份，
+    识别记录每分钟一条里也带）。不是 Windows、或某一项取不到时那一项不出现；任何情况下不往外抛。"""
+    out: dict = {}
+    if _kernel32 is None:
+        return out
+    try:
+        process = _kernel32.GetCurrentProcess()
+        if _get_memory_info is not None:
+            counters = _MemoryCounters()
+            counters.cb = ctypes.sizeof(counters)
+            if _get_memory_info(process, ctypes.byref(counters), counters.cb):
+                out["mem_mb"] = int(round(counters.PrivateUsage / 2 ** 20))
+        count = wintypes.DWORD()
+        if _kernel32.GetProcessHandleCount(process, ctypes.byref(count)):
+            out["handles"] = int(count.value)
+        if _user32 is not None:  # 取不到时交回 0（有界面的进程不会真是 0），按取不到算
+            for key, flag in (("gdi", _GR_GDIOBJECTS), ("user", _GR_USEROBJECTS)):
+                value = int(_user32.GetGuiResources(process, flag))
+                if value > 0:
+                    out[key] = value
+    except Exception:  # noqa: BLE001  取不到的就不出现，统计本身不能影响别的
+        pass
+    return out
+
+
+def watch_refs(name: str, obj) -> None:
+    """登记一个要每分钟记引用计数的对象（见模块说明）；同名的再登记换成新的，obj 为 None 时不登记。不往外抛。"""
+    if obj is None:
+        return
+    try:
+        with _lock:
+            _watched[str(name)] = obj
+    except Exception:  # noqa: BLE001  统计本身不能影响别的
+        pass
+
+
+def ref_counts() -> dict:
+    """watch_refs 登记的各个对象这一刻的引用计数（{名字: 计数}，按名字排；一个都没登记时是空字典）。不往外抛。"""
+    out: dict = {}
+    try:
+        for name in sorted(_watched):
+            out[name] = sys.getrefcount(_watched[name])
+    except Exception:  # noqa: BLE001  取不到就不出现
+        return {}
+    return out
 
 
 def unbiased_clock() -> float:
@@ -297,7 +386,8 @@ def take_period() -> dict:
 
     返回：period_s（这一段多长，秒，一位小数）；每种 kind 一项 {"n", "p50", "p95", "max", "sum"}（毫秒，一位小数；
     分位数按存下的样本用最近秩法算）；kind 带冒号的（read:xxx）归到 reads 下面（{名字: 那一项}）；counts（只数次数的
-    几样，count 数的，{名字: 次数}，按名字排，一次都没有时不出现）；cpu（这一段的处理器
+    几样，count 数的，{名字: 次数}，按名字排，一次都没有时不出现）；res（这一刻占着的内存和句柄，见 resources，
+    一项都取不到时不出现）；refs（watch_refs 登记的对象这一刻的引用计数，见 ref_counts，没登记时不出现）；cpu（这一段的处理器
     占用：process 本进程、recog 调用本函数的那个线程、ui 主线程，都折成「一个核的百分比」，system 整机忙的百分比）。
     第一次调用只记处理器时间的基准，cpu 不出现；不是 Windows、或调用失败时 cpu 不出现或缺那一项。没有样本的 kind 不出现。
     取走后这一段清零，下一次从零开始累加。汇总出错时返回空字典、只丢这一段：照样清零、换基准（取不到时下一次只记基准），
@@ -334,6 +424,12 @@ def take_period() -> dict:
                 cpu = _percent(_cpu_base, snapshot, elapsed)
                 if cpu:
                     out["cpu"] = cpu
+            res = resources()
+            if res:
+                out["res"] = res
+            refs = ref_counts()
+            if refs:
+                out["refs"] = refs
             return out
         except Exception:  # noqa: BLE001  取统计出错时丢掉这一段，绝不往外抛
             return {}

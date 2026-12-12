@@ -1386,7 +1386,8 @@ def game_info(**changes) -> dict:
                            {"row": 2, "first_round": 2, "reads": 5, "adopted": False}],
         "errors": {"count": 2, "kinds": {"OSError": 1}},
         "window": {"tier": "1440p", "mode": "fullscreen"},
-        "perf": {"frames": 120, "frame_ms": 85, "slow_frames": 2, "ui_stalls": 1},
+        "perf": {"frames": 120, "frame_ms": 85, "slow_frames": 2, "ui_stalls": 1, "mem_mb": 812, "handles": 1534,
+                 "gdi": "多", "pid": 4321},
     }
     base.update(changes)
     return base
@@ -1467,7 +1468,9 @@ class ReportInfoTest(Case):
         self.assertEqual(report["window"], {"tier": None, "mode": "windowed"})
         self.assertEqual(report["watch"], {"round": 1, "late": False})
         self.assertEqual(report["teammate_reads"][0], {"row": 1, "first_round": 1, "reads": 3, "adopted": True})
-        self.assertEqual(report["perf"], {"frames": 120, "frame_ms": 85, "slow_frames": 2, "ui_stalls": 1})
+        # 结束时占着的资源：数照收，不是数的按 null，没写的补 null，别的键（进程号这类）不收
+        self.assertEqual(report["perf"], {"frames": 120, "frame_ms": 85, "slow_frames": 2, "ui_stalls": 1, "mem_mb": 812,
+                                          "handles": 1534, "gdi": None, "user": None})
         text = json.dumps(report, ensure_ascii=False)
         self.assertNotIn("Users", text)
         self.assertNotIn("\\\\", text)

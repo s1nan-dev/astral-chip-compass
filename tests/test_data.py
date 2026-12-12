@@ -198,7 +198,7 @@ class DataTest(unittest.TestCase):
         """data/meta.json 只写一个资料同步日期 data_date（合法日期），关于窗口显示的日期取它。"""
         meta = _data("meta.json")
         self.assertEqual(list(meta), ["data_date"])
-        self.assertEqual(meta["data_date"], "2026-12-08")
+        self.assertEqual(meta["data_date"], "2026-12-10")
         from datetime import date
         date.fromisoformat(meta["data_date"])
         self.assertEqual(self.db.meta, meta)

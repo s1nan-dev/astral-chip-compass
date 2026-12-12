@@ -225,6 +225,41 @@ class PerfStatsTest(unittest.TestCase):
         perfstats._kernel32 = Boom()
         self.assertIsNone(perfstats.cpu_ticks())
 
+    @unittest.skipUnless(os.name == "nt", "只在 Windows 上取得到")
+    def test_resources_real_process(self):
+        """resources 取本进程这一刻的内存、内核句柄、GDI 和 USER 对象数：内存、句柄一定取得到，都是正整数；GDI、USER 在
+        没建过窗口的测试进程里可能是 0，按取不到算、不出现。"""
+        perfstats._kernel32 = self._saved[1]
+        got = perfstats.resources()
+        self.assertGreater(got["mem_mb"], 0)
+        self.assertGreater(got["handles"], 0)
+        self.assertLessEqual(set(got), {"mem_mb", "handles", "gdi", "user"})
+        self.assertTrue(all(isinstance(v, int) and v > 0 for v in got.values()))
+
+    def test_resources_missing(self):
+        """不是 Windows 时交回空字典；某一项调用失败时那一项不出现，不往外抛。"""
+        perfstats._kernel32 = None
+        self.assertEqual(perfstats.resources(), {})
+        perfstats._kernel32 = self.kernel  # 假的内核里 GetProcessHandleCount 交回失败：句柄一项取不到
+        self.assertNotIn("handles", perfstats.resources())
+
+    def test_watch_refs(self):
+        """watch_refs 登记的对象，take_period 每分钟一条里带上它们这一刻的引用计数（refs，按名字排）；多拿一份引用
+        计数就多 1；没登记时 refs 不出现；None 不登记。"""
+        self.addCleanup(setattr, perfstats, "_watched", perfstats._watched)
+        perfstats._watched = {}
+        self.assertNotIn("refs", perfstats.take_period())
+
+        def target():
+            pass
+
+        perfstats.watch_refs("b.target", target)
+        perfstats.watch_refs("a.none", None)
+        first = perfstats.take_period()["refs"]
+        self.assertEqual(list(first), ["b.target"])
+        holders = [target, target]
+        self.assertEqual(perfstats.ref_counts()["b.target"], first["b.target"] + len(holders))
+
     def test_never_raises(self):
         """取时钟、记一笔、取统计全都出错时不往外抛。"""
         perfstats.record("bad", object())  # 转不成数：丢掉这一笔

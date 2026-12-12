@@ -214,6 +214,27 @@ class RoundMarkTest(unittest.TestCase):
         self.assertEqual(hud._crop_digits("109", False), "109")
         self.assertEqual(hud._crop_digits("20", True), "20")
 
+    def test_crop_leading_o(self):
+        """裁的那一块开头的「0」认成字母「O」（「O2」）时按「0」算，置信度门槛放到 MARK_REC_MIN_LEADING_O；
+        别的读法照旧要 MARK_REC_MIN，两种大小读数不同照旧读不出，「O」不在开头、多出字的不改。"""
+        self.assertEqual(hud._crop_digits("O2", False), "02")
+        self.assertEqual(hud._crop_digits("o 9", True), "09")
+        for text in ("2O", "O", "OO", "O12", "1O"):
+            with self.subTest(text=text):
+                self.assertIsNone(hud._round_value(hud._crop_digits(text, False)))
+        img = np.zeros((1080, 1920, 3), np.uint8)
+        crop = (65.0, 2.0, 160.0, 78.0)
+
+        def read(*results):
+            with mock.patch.object(hud, "recognize_only", side_effect=[[r] for r in results]):
+                return hud.read_round_crop(img, crop)
+
+        self.assertEqual(read(("O2", 0.77), ("O2", 0.78)), 2)
+        self.assertEqual(read(("O2", 0.77), ("02", 0.85)), 2)
+        self.assertIsNone(read(("O2", 0.65), ("O2", 0.78)))  # 低于放宽的门槛
+        self.assertIsNone(read(("02", 0.77), ("02", 0.78)))  # 读成数字的照旧要 MARK_REC_MIN
+        self.assertIsNone(read(("O2", 0.77), ("O3", 0.78)))  # 两种大小读数不同
+
     def test_round_like_needs_digit_look(self):
         """数字的位置上没读成轮次的文字，像读错的两位数（带数字，或只有一两个形近的字母、一个形近的汉字）才换大小重读；
         大厅左上角的活动通行证名、房间的「返回」「MODE」、盖在数字上的怪物名牌不重读。"""

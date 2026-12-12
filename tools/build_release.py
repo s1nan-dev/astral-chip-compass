@@ -595,7 +595,7 @@ tool carries a notice of the changes, and rapidocr_lite/NOTICE.md in the source
 code lists them file by file.
 """
 
-NUITKA_NOTE = f"""Nuitka 4.2.2 runtime library
+NUITKA_NOTE = f"""Nuitka 4.4.3 runtime library
 
 The executable {EXE} was produced with the Nuitka Python compiler
 (https://nuitka.net/), Copyright (c) 2008-2026 Kay Hayen. The Nuitka compiler
@@ -1396,7 +1396,7 @@ def collect_licenses() -> None:
                      if line.startswith("home")))
     apache = _read(SITE / "requests-2.34.2.dist-info" / "licenses" / "LICENSE")
     zig = SITE / "ziglang"
-    nuitka = SITE / "nuitka-4.2.2.dist-info" / "licenses"
+    nuitka = SITE / "nuitka-4.4.3.dist-info" / "licenses"
     files = {
         # LICENSE.txt 只有 PSF 和 Windows 版附带的几个组件；libmpdec、mimalloc 等的条文在自带文档里，HACL* 的没有收录，
         # 另外补上。前两份都只取发行版里真带着的段落（python_license_txt、python_incorporated）

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import paths
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 APP_NAME = "拾星助手"  # 界面上的名字；也是发行版根目录启动程序的文件名（tools/build_release.py 的 LAUNCHER_EXE）
 FULL_NAME = "拾星助手（《星引擎Party/吉星派对》筹码推荐工具）"
 # 英文名：exe 版本信息里的产品名和文件说明；去掉空格是个人目录和发行版文件夹的名字（paths.FOLDER_NAME）
@@ -91,7 +91,7 @@ PRIVACY_USAGE = ("处理器占用记录（{logs}\\usage.jsonl）：每分钟一�
 THIRD_PARTY: tuple[tuple[str, str, str, str], ...] = (
     ("Python", "3.14.6", "PSF-2.0（及附带组件 libffi、zlib、libmpdec、HACL*、mimalloc 的许可证）", "Python.txt"),
     ("Microsoft Visual C++ 运行库", "14.44", "微软可再发行组件条款（随 PySide6 附带）", "MSVC-runtime.txt"),
-    ("Nuitka 运行时库", "4.2.2", "AGPL-3.0 附 Nuitka 运行时库例外（编译产物可按任意条款发布）", "Nuitka-runtime.txt"),
+    ("Nuitka 运行时库", "4.4.3", "AGPL-3.0 附 Nuitka 运行时库例外（编译产物可按任意条款发布）", "Nuitka-runtime.txt"),
     ("Zig 工具链运行库（compiler-rt、mingw-w64 CRT）", "0.16.0", "MIT / ZPL-2.1 / Apache-2.0 WITH LLVM-exception", "zig-runtime.txt"),
     ("Qt", "6.11.2", "LGPL-3.0-only（及内含组件 FreeType、HarfBuzz、libpng、PCRE2、zlib 的许可证）", "Qt-PySide6.txt"),
     ("PySide6 / Shiboken6", "6.11.2", "LGPL-3.0-only", "Qt-PySide6.txt"),
@@ -376,7 +376,7 @@ def about_sections() -> list[tuple[str, str]]:
             "每次筹码三选一离开始看过了几秒、是不是刷新出来的，推荐有没有显示在悬浮窗上，筹码商店的价格和同一次进商店买的"
             "第几个，未能识别出这一局的结束时是程序关了、游戏关了还是下一局已经开始，游戏语言，这一局里本工具出错的次数和"
             "错误的类别名）；游戏窗口的分辨率档位（例如 1080p、1440p、4K）和窗口化还是全屏；识别的快慢（识别了几帧、每帧"
-            "平均几毫秒、慢的帧数和悬浮窗卡住的次数）；这一局开始的时间；"
+            "平均几毫秒、慢的帧数和悬浮窗卡住的次数，这一局结束时本工具占用的内存和系统句柄数）；这一局开始的时间；"
             "本工具的版本、"
             "资料日期和游戏客户端（国服、国际服或 TapTap）；以及第一次开启时在这台电脑上随机生成的一个编号"
             "（只用来数有多少人、多少局，和电脑的硬件无关）。报告里没有截图、头像图、玩家和队友的名字及等级、报错的原文和"
