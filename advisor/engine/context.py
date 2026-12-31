@@ -274,13 +274,15 @@ class Memo:
     - partner：(筹码名, frozenset(配套筹码), frozenset(已有筹码), 地图组) → 选这个筹码之后获得配套筹码的概率；
     - lost：(frozenset(方案里的几张筹码), frozenset(已有筹码), 地图组) → 它们之后至少出现一张的机会（按自己的方案计算时，
       选了某张候选才拿不到的必选、推荐，scheme_rank.lost_chance）；
+    - levels：(筹码名, frozenset(已有筹码), 轮次) → 按自己的方案计算时的有效档位级数（scheme_rank.effective_level，收入
+      降档的按低一档）；刷新估值对筹码池里每张筹码都要查，只在这一个局面里复用；
     - reroll：tuple(候选) → 刷新后各候选地图上的（最左格的分布, 其余两格的分布, 各筹码含前瞻的分值）；
     - lookahead_keys：(筹码名, tuple(已有筹码)) → 前瞻说明里记下的要点（lookahead_reason 写、lookahead_short 读）；
     - survival：生存类筹码 → 分值；picks：剩余三选一次数（PicksLeft）。这两个只算一次，还没算时为 None。
     """
 
     __slots__ = ("score", "parts", "setup", "values", "future", "tier_future", "tier_values", "endless", "endless_chain",
-                 "knife", "heal", "partner", "lost", "reroll", "lookahead_keys", "survival", "picks")
+                 "knife", "heal", "partner", "lost", "levels", "reroll", "lookahead_keys", "survival", "picks")
 
     def __init__(self):
         self.score: dict = {}
@@ -296,6 +298,7 @@ class Memo:
         self.heal: dict = {}
         self.partner: dict = {}
         self.lost: dict = {}
+        self.levels: dict = {}
         self.reroll: dict = {}
         self.lookahead_keys: dict = {}
         self.survival: dict[str, float] | None = None

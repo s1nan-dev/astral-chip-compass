@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QApplication
 from ... import gamelog, unlock, usage
 from ...data import DB, load_db
 from ...paths import games_dir, logs_dir, state_path
-from ...prefs import _field_types, _fits, flush_saves
+from ...prefs import GAME_FIELDS, _field_types, _fits, flush_saves
 from ...schemes import FORMAT_SHORT, SchemeStore, get_catalog
 from ...session import Event, Session, Settings
 from ...sysinfo import declare_high_performance, use_big_cores
@@ -264,6 +264,24 @@ class OverlaySession(Session):
         self.last_seen = None  # 同上，套用了改正
         self._fix_rerolls: int | None = None
 
+    def exchange_game(self, other: "OverlaySession") -> None:
+        """在共用锁内交换对局。窗口的各个部件一直持有原会话、共享设置和方案库的引用。"""
+        fixed = {"db", "settings", "path", "_clock", "_saved", "_edits", "scheme_for", "schemes_of",
+                 "report_enabled"}
+        for name in (*GAME_FIELDS, "hero"):
+            left, right = self.settings, other.settings
+            value = getattr(left, name)
+            setattr(left, name, getattr(right, name))
+            setattr(right, name, value)
+        # 识别记录由各窗口在启动和退出时开关，推荐日志才跟随对局。
+        self.eventlog.recorder, other.eventlog.recorder = other.eventlog.recorder, self.eventlog.recorder
+        for name in (vars(self).keys() & vars(other).keys()) - fixed:
+            vars(self)[name], vars(other)[name] = vars(other)[name], vars(self)[name]
+        for one in (self, other):
+            one.select.session = one.judge.session = one.eventlog.session = one
+            one._edits += 1
+            one.select.resend()
+
     def on_frame(self, seen) -> Event | None:
         if seen is None:
             ev = super().on_frame(None)
@@ -274,7 +292,10 @@ class OverlaySession(Session):
             return ev
         rerolls = getattr(seen, "rerolls", None)
         if self.fixes and None not in (rerolls, self._fix_rerolls) and rerolls != self._fix_rerolls:
-            self.fixes.clear()  # 刷新过了，三个候选都换了
+            # 同一组的刷新按钮被遮住时会短暂读成零，不能先撤销改名再让记账误以为换了候选。
+            same = self.raw_seen is not None and tuple(seen.raw) == tuple(self.raw_seen.raw)
+            if rerolls != 0 or not same:
+                self.fixes.clear()  # 刷新过了，三个候选都换了
         self.raw_seen = seen
         self.last_seen = self._apply_fixes(seen)
         return super().on_frame(self.last_seen)
@@ -283,6 +304,7 @@ class OverlaySession(Session):
         """把当前三选一的第 slot 个候选改正成 name（标准名），按改正后的名字重新算。"""
         if self.raw_seen is None:
             return None
+        self.select.correcting()
         self.fixes[slot] = (self.raw_seen.raw[slot], name)
         self._fix_rerolls = getattr(self.raw_seen, "rerolls", None)
         return self.on_frame(self.raw_seen)

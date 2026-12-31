@@ -243,6 +243,34 @@ def _parse_settings(data: bytes) -> dict:
     return raw
 
 
+def _report_backup(path: Path, data: bytes, *, wait: bool = True) -> bool:
+    """关闭后即使只剩上一次设置，也不能恢复旧的报告开关和编号。"""
+    if _parse_settings(data).get(REPORT_ENABLED_FIELD) is not False:
+        return True
+    bak = fileio.backup_path(path)
+    for candidate in (path, bak):
+        try:
+            raw = _parse_settings(candidate.read_bytes())
+        except (FileNotFoundError, *fileio.BAD_CONTENT):
+            continue
+        private = (REPORT_INSTALL_FIELD, REPORT_SECRET_FIELD, REPORT_SINCE_FIELD)
+        if raw.get(REPORT_ENABLED_FIELD) is False and not any(raw.get(key) for key in private):
+            return candidate == path
+        raw[REPORT_ENABLED_FIELD] = False
+        for key in private:
+            raw[key] = ""
+        # 在主文件换入前先写去掉编号的备份。写不进交给设置写入器重试，不能留下可恢复的开启状态。
+        sanitized = json.dumps(raw, ensure_ascii=False, indent=1).encode("utf-8", "backslashreplace")
+        fileio.write_bytes(bak, sanitized, if_changed=True, wait=wait)
+        return False
+    # 首次退回程序目录时可能没有上一版，主文件损坏也要保留关闭的选择。
+    fileio.write_bytes(bak, data, if_changed=True, wait=wait)
+    return False
+
+
+paths.register_storage(paths.STATE_NAME, _parse_settings, backup=_report_backup)
+
+
 def _field_types(cls) -> dict:
     """设置类（Settings 或子类）各项的类型注解（typing.get_type_hints，按类记住）。"""
     kinds = _KINDS.get(cls)
@@ -290,6 +318,7 @@ def _write_settings(path: Path, text: str, *, backup: bool = True, wait: bool = 
             return
     except (OSError, ValueError):  # 没有、读不了、不是 UTF-8（坏文件）：照常写
         pass
+    backup = backup and _report_backup(path, text.encode("utf-8"), wait=wait)
     fileio.write_text(path, text, backup=backup, if_changed=True, backup_check=_parse_settings, wait=wait,
                       backup_later=later)
 

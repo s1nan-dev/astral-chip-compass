@@ -1263,7 +1263,8 @@ def backfill(*, install: str, secret: str, since: datetime | None, enabled: Call
     （不到的可能还会接着打：程序重启后会接上没打完的那一局）、在最近 KEEP_DAYS 天里。有 gameover 的照样带上（end 取
     紧跟在这一局最后一次三选一后面、不超过 GAME_GAP 的最后一条），也照样要等 GAME_GAP（见 _games）。
     读日志从哪开始：这次补拼看到的界线（现在 − GAME_GAP）再往前 GAME_GAP 和 since、KEEP_DAYS 天前三者里最晚的那个；
-    下次启动就从这次的界线开始，拼过的靠 index.json 跳过。
+    下次启动就从这次的界线开始，拼过的靠 index.json 跳过。要处理的局另按局号补读起点以前的记录（见 _with_history），
+    判断整局有没有给过推荐不受这个起点截断，报告内容仍按 since 筛。
     """
     now = now or datetime.now()
     with _lock:
@@ -1274,11 +1275,11 @@ def backfill(*, install: str, secret: str, since: datetime | None, enabled: Call
         records = logbook.records_between(start, now)
         written = []
         stopped = False
-        for game, last in _games(records, since).items():
-            if game in index["games"] or last is None:
-                continue
-            if now - last <= logbook.GAME_GAP:
-                continue
+        candidates = [game for game, last in _games(records, since).items()
+                      if game not in index["games"] and last is not None and now - last > logbook.GAME_GAP]
+        if candidates:
+            records = _with_history(records, candidates, start, since, now)
+        for game in candidates:
             report_id = report_id_for(secret, game)
             report = build(records, game, install=install, since=since, report_id=report_id)
             if report is None:
@@ -1310,6 +1311,55 @@ def _backfill_start(index: dict, since: datetime | None, now: datetime) -> datet
     if seen is not None and seen - logbook.GAME_GAP > start:
         start = seen - logbook.GAME_GAP
     return start
+
+
+def _with_history(records: list[dict], games: list[str], start: datetime, since: datetime | None,
+                  now: datetime) -> list[dict]:
+    """补拼时给要处理的局补上读日志起点以前的记录（按局号另读）。
+
+    判断一局是不是「整局没给推荐」要看这一局有没有 offer 记录，不能因为读起点截在 since 或补拼界线（INDEX_SEEN 往前
+    GAME_GAP）就漏掉；since 以后（起点在 since 之后时，起点以前）的三选一也属于报告内容。往前最多看到 KEEP_DAYS 天前，
+    并且从这些局在已读记录里最早的时刻再往前 GAME_SPAN 起读（和即时拼装读最近 GAME_SPAN 的口径一致）；起点不比 since 晚、
+    整局有没有推荐又已经知道（已读到一条 offer），或者只有 unadvised 但在 since 处读起又没有 ended 的局，不用往前读。
+    补出来的记录排在原来读到的记录前面，保持日志里的先后。"""
+    when = _local(since)
+    floor = now - timedelta(days=KEEP_DAYS)
+    if start <= floor:
+        return records
+    wanted_games = set(games)
+    earliest: dict[str, datetime] = {}
+    has_offer: set[str] = set()
+    has_end: set[str] = set()
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        game = record.get("game")
+        if game not in wanted_games:
+            continue
+        kind = record.get("t")
+        if kind == "offer":
+            has_offer.add(game)
+        elif kind == "gameover":
+            has_end.add(game)
+        moment = _local(record.get("time"))
+        if moment is not None and (game not in earliest or moment < earliest[game]):
+            earliest[game] = moment
+    lo = start
+    need: set[str] = set()
+    for game in wanted_games:
+        if game in has_offer and when is not None and start <= when:
+            continue
+        if game not in has_offer and when is not None and start <= when and game not in has_end:
+            continue
+        moment = earliest.get(game)
+        game_lo = max(floor, (moment or start) - GAME_SPAN)
+        if game_lo < start:
+            need.add(game)
+            if game_lo < lo:
+                lo = game_lo
+    if not need:
+        return records
+    return logbook.records_for_games(need, lo, start) + records
 
 
 def _games(records: Iterable[dict], since: datetime | None) -> dict[str, datetime | None]:
@@ -1380,11 +1430,29 @@ def _prune(now: datetime) -> None:
     _trim_index()
 
 
-def clear() -> None:
-    """关掉开关时调用：删掉 upload 里所有报告和 index.json。"""
+def _read_pending(path: Path) -> tuple[str, bytes]:
+    """队列可能留有以前关闭时被占用的报告，文件名本身无法确认归属。"""
+    try:
+        data = path.read_bytes()
+        obj = json.loads(data)
+    except (OSError, ValueError, RecursionError):
+        return "", b""
+    owner = obj.get("install") if isinstance(obj, dict) else None
+    return (owner, data) if isinstance(owner, str) and owner else ("", b"")
+
+
+def clear(install: str = "", *, current: Callable[[], str] | None = None) -> None:
+    """关闭时异步清理。重新开启后只能删旧编号的文件，新索引也要留下。"""
     with _lock:
+        active = current() if current else ""
         for path, _mtime in _report_files():
+            if active:
+                owner, _ = _read_pending(path)
+                if not install or owner != install or owner == active:
+                    continue
             _remove(path)
+        if active:
+            return
         try:
             (folder() / INDEX_NAME).unlink(missing_ok=True)
         except OSError:
@@ -1393,10 +1461,13 @@ def clear() -> None:
         _INDEX[INDEX_SEEN] = None
 
 
-def pending_count() -> int:
+def pending_count(install: str | None = None) -> int:
     """还没发出去的份数（只数报告文件，不碰 index.json）。"""
     with _lock:
-        return len(_report_files())
+        files = _report_files()
+        if install is None:
+            return len(files)
+        return sum(1 for path, _ in files if install and _read_pending(path)[0] == install)
 
 
 def _report_files() -> list[tuple[Path, float]]:
@@ -1467,7 +1538,7 @@ def _stamp(when: datetime) -> str:
 # ---------------------------------------------------------------- 发送
 
 
-def send_pending(url: str, *, enabled: Callable[[], bool], stop=None,
+def send_pending(url: str, *, install: str, enabled: Callable[[], bool], stop=None,
                  session_factory: Callable[[], object] | None = None) -> dict:
     """把还没发出的报告按修改时间从旧到新一份一份发出去，一次最多 SEND_MAX 份。
 
@@ -1479,15 +1550,18 @@ def send_pending(url: str, *, enabled: Callable[[], bool], stop=None,
     own = session_factory is None
     sent = deleted = 0
     with _lock:
-        reports = _report_files()[:SEND_MAX]
+        reports = _report_files()
     try:
         for path, _mtime in reports:
-            if not enabled():
+            if sent >= SEND_MAX or not install:
                 break
             with _lock:
-                try:
-                    data = path.read_bytes()
-                except OSError:
+                if not enabled():
+                    break
+                owner, data = _read_pending(path)
+                if owner != install:
+                    # 旧文件即使暂时删不了，也不能占用本批的发送名额。
+                    _remove(path)
                     continue
             if session is None:
                 factory = session_factory or winhttp.Session
@@ -1521,7 +1595,7 @@ def send_pending(url: str, *, enabled: Callable[[], bool], stop=None,
             close = getattr(session, "close", None)
             if callable(close):
                 close()
-    return {"sent": sent, "deleted": deleted, "left": pending_count()}
+    return {"sent": sent, "deleted": deleted, "left": pending_count(install)}
 
 
 def _headers() -> dict:

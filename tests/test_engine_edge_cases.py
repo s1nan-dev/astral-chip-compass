@@ -64,5 +64,50 @@ class PicksLeftDedupTest(unittest.TestCase):
         self.assertGreater(once.extras, 0)
 
 
+class AcademyChipsTest(unittest.TestCase):
+    """魔法学院的甜点旗帜、剑盾挂坠：跟哪些角色、哪些已有筹码配套。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.db = load_db()
+
+    def immediate(self, hero: str, chip: str, owned=(), round=6) -> float:
+        st = State(hero=hero, star=2, round=round, map="魔法学院", owned=tuple(owned), source="levelup", rerolls=0)
+        adv = advise(self.db, st, [chip, "标靶", "大背包"])
+        return next(e.immediate for e in adv.evals if e.chip.name == chip)
+
+    def test_dessert_banner(self):
+        """潘大猛把蛋糕当食物，分最高；靠效果牌的小町、凛次之；靠挑战的美咲只拿伤害加成和恢复生命。"""
+        got = {h: self.immediate(h, "甜点旗帜") for h in ("潘大猛", "小町", "凛", "美咲")}
+        self.assertGreater(got["潘大猛"], 80)
+        self.assertGreater(min(got["小町"], got["凛"]), got["美咲"])
+        self.assertGreater(got["小町"], self.immediate("小町", "古老法杖"))
+
+    def test_dessert_banner_per_hit_and_heal(self):
+        """技能一次造成 3 次伤害的二阶堂希罗、恢复生命就叠温暖的多萝西（前 5 轮），比同样靠挑战的美咲更值。"""
+        base = self.immediate("美咲", "甜点旗帜")
+        self.assertGreater(self.immediate("二阶堂希罗", "甜点旗帜"), base)
+        self.assertGreater(self.immediate("多萝西", "甜点旗帜", round=4), self.immediate("多萝西", "甜点旗帜", round=6))
+
+    def test_pendant(self):
+        """剑盾挂坠：靠反击的角色高于只靠挑战的，较少挑战的角色扣分。"""
+        self.assertGreater(self.immediate("苍鲤", "剑盾挂坠"), self.immediate("美咲", "剑盾挂坠"))
+        self.assertLess(self.immediate("芬妮", "剑盾挂坠"), 0)
+
+    def test_combos_can_meet(self):
+        """组合规则里的每个筹码，都至少和另一边的一个筹码能在同一张地图上出现（通用筹码哪张地图都有）。"""
+        chips = self.db.chips
+
+        def meet(a: str, b: str) -> bool:
+            x, y = set(chips[a].maps), set(chips[b].maps)
+            return a != b and (not x or not y or bool(x & y))
+
+        for combo in self.db.combos:
+            for mine, others in ((combo.owned, combo.chips), (combo.chips, combo.owned)):
+                for name in mine:
+                    with self.subTest(combo=combo.name, chip=name):
+                        self.assertTrue(any(meet(name, other) for other in others))
+
+
 if __name__ == "__main__":
     unittest.main()

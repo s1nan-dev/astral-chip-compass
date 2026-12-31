@@ -225,7 +225,8 @@ class Layout:
         test.assertEqual(snapshot(self.outside), self.outside_before, "临时文件夹里根外面的东西被动了")
 
     def write_ready(self, ver: str = NEW, **changes) -> None:
-        record = {"format": 1, "version": ver, "sha256": "0" * 64, "prepared": now(), **changes}
+        sizes = {name: len(data) for name, data in files_under(self.new).items()}
+        record = {"format": 1, "version": ver, "sha256": "0" * 64, "prepared": now(), "files": sizes, **changes}
         (self.update / ua.READY_NAME).write_text(json.dumps(record), encoding="utf-8")
 
     def write_result(self, **changes) -> None:
@@ -441,6 +442,21 @@ class ApplyTest(Base):
         for line in log.splitlines():
             if not line.startswith("    "):
                 self.assertRegex(line, r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] 换版本程序：")
+
+    def test_marker_without_file_list_from_older_version(self):
+        """ready.json 是正在运行的旧版本写的：还不写文件清单的旧版本备好的，换版本程序照样换上，不作废它（作废了旧版本
+        重新准备出来的照样没有清单，永远换不上）。"""
+        layout = Layout(self)
+        Fake(self)
+        marker = layout.update / ua.READY_NAME
+        raw = json.loads(marker.read_bytes())
+        raw.pop("files")
+        marker.write_text(json.dumps(raw), encoding="utf-8")
+        self.assertIsNone(ua._self_check(layout.root, NEW))
+        self.assertTrue(marker.exists())
+        self.assertEqual(layout.apply(), 0)
+        self.assert_swapped(layout)
+        self.assert_result(layout, ua.OK, "", 0)
 
     def test_still_running_counts(self):
         """等满时间新版本还在运行（没触发事件）：也算换好了。"""
@@ -894,6 +910,7 @@ class ApplyTest(Base):
         layout = Layout(self)
         Fake(self)
         (layout.new / MANUAL).unlink()
+        layout.write_ready()  # 发行包本来就没有附带说明，和备好后文件丢失要分开。
         self.assertEqual(layout.apply(), 0)
         self.assertEqual(root_files(layout.root), {LAUNCHER: b"new launcher", f"{LAUNCHER}.old": b"old launcher",
                                                    MANUAL: b"old manual"})
@@ -946,6 +963,69 @@ class PendingTest(Base):
         super().setUp()
         frozen(self)
 
+    def test_zip_and_delta_prepare_same_program_files(self):
+        import hashlib
+        import zipfile
+        from advisor import update, update_files
+
+        layout = Layout(self)
+        files = files_under(layout.new)
+        expected = {name: len(data) for name, data in files.items()}
+        files["app/logs/local.log"] = b"log"
+        archive = layout.base / "test.zip"
+        with zipfile.ZipFile(archive, "w") as out:
+            for name, data in files.items():
+                out.writestr(f"{paths.FOLDER_NAME}/{name}", data)
+        manifest = update_files.build_manifest(archive, NEW)
+        release = update.Release(NEW, hashlib.sha256(archive.read_bytes()).hexdigest(), archive.stat().st_size,
+                                 (), "", None, None, True)
+
+        def assemble(entries, root, part, fetch, **kwargs):
+            write_files(part, files)
+            return True
+
+        with mock.patch.object(update, "exe_version", return_value=update._four(NEW)):
+            update.prepare(archive, release, layout.root)
+            self.assertEqual(ua.pending(layout.root, OLD)["files"], expected)
+            with mock.patch.object(update, "_fetch_manifest", return_value=manifest), \
+                    mock.patch.object(update_files, "assemble", assemble):
+                self.assertTrue(update._delta(release, layout.root, None, None, None, None))
+            self.assertEqual(ua.pending(layout.root, OLD)["files"], expected)
+
+    def test_incomplete_source_or_legacy_marker_needs_preparation(self):
+        for case in ("缺文件", "大小变化", "旧标记"):
+            with self.subTest(case=case):
+                layout = Layout(self)
+                old = files_under(layout.app)
+                marker = layout.update / ua.READY_NAME
+                f = layout.new_app / "data" / "extra.json"
+                if case == "缺文件":
+                    f.unlink()
+                elif case == "大小变化":
+                    f.write_bytes(b"")
+                else:
+                    raw = json.loads(marker.read_bytes())
+                    raw.pop("files")
+                    marker.write_text(json.dumps(raw))
+                self.assertIsNone(ua.pending(layout.root, OLD))
+                self.assertFalse(marker.exists())
+                self.assertEqual(files_under(layout.app), old)
+                write_files(layout.new_app, NEW_PROGRAM)
+                layout.write_ready()
+                self.assertIsNotNone(ua.pending(layout.root, OLD))
+
+    def test_missing_copy_stops_before_rename(self):
+        layout = Layout(self)
+        old = files_under(layout.app)
+        job = ua._Apply(layout.root, 0, NEW, lambda text: None)
+        job.copy_next()
+        (layout.next / "runtime" / "core.dll").unlink()
+        with self.assertRaises(ua._Fail):
+            job.swap_in()
+        self.assertFalse((layout.update / ua.READY_NAME).exists())
+        self.assertEqual(files_under(layout.app), old)
+        self.assertFalse(layout.old_slot.exists())
+
     def test_ready(self):
         """备好了、比当前版本新、新版本的程序在：返回 ready.json 的内容；什么都不删。"""
         layout = Layout(self)
@@ -989,6 +1069,8 @@ class PendingTest(Base):
                 write_files(layout.root, {f"{ua.APP_OLD}/ACC.exe": b"x", f"{MANUAL}.old": b"x"})
                 before = snapshot(layout.root)
                 self.assertIsNone(ua.pending(layout.root, OLD))
+                if label == "新版本的程序不在":
+                    before.pop(f"{ua.UPDATE_DIR}/{ua.READY_NAME}")
                 self.assertEqual(snapshot(layout.root), before)
         layout = Layout(self)
         self.assertIsNone(ua.pending(layout.root, NEW))  # 当前版本就是它
@@ -1579,6 +1661,44 @@ class SafetyTest(Base):
                 with self.assertRaises(ValueError):
                     ua._remove_leftover(layout.root, path)
         self.assertEqual(snapshot(layout.root), before)
+
+    def test_unreadable_slots_retry_cleanup(self):
+        layout = Layout(self)
+        layout.write_result()
+        write_files(layout.old_slot, OLD_PROGRAM)
+        notes = []
+        with mock.patch.object(ua.os, "listdir", side_effect=PermissionError("占用")):
+            ua._cleanup(layout.root, layout.result(), notes.append)
+        self.assertTrue(notes)
+        self.assertTrue(layout.old_slot.exists())
+        self.assertIsNotNone(layout.result())
+        ua._cleanup(layout.root, layout.result(), notes.append)
+        self.assertFalse(layout.old_slot.exists())
+
+    def test_unreadable_directory_preserved(self):
+        layout = Layout(self)
+        old = layout.old_slot
+        write_files(old, {paths.SCHEMES_FALLBACK_NAME: b"personal"})
+        notes = []
+        with mock.patch.object(ua.os, "listdir", side_effect=PermissionError("占用")):
+            self.assertEqual(ua._discard(layout.root, old, notes.append), ua.UNKNOWN)
+            with self.assertRaises(OSError):
+                ua._move_data(old, layout.app, notes.append, "旧版")
+            with self.assertRaises(OSError):
+                ua._copy_tree(old, layout.next)
+        self.assertEqual(ua._data_left(old), [paths.SCHEMES_FALLBACK_NAME])
+        (old / "logs").mkdir()
+        with mock.patch.object(ua.os, "scandir", side_effect=PermissionError("占用")):
+            self.assertEqual(ua._discard(layout.root, old, notes.append), ua.UNKNOWN)
+        self.assertFalse(layout.next.exists())
+        self.assertTrue(any("用户数据" in note for note in notes))
+        # 要腾出这个名字时（退回旧版本前腾 app.failed 也一样）查不清就改名留着，不删、也不因此停下
+        with mock.patch.object(ua.os, "listdir", side_effect=PermissionError("占用")):
+            ua._clear_slot(layout.root, ua.APP_OLD, notes.append)
+        self.assertFalse(old.exists())
+        kept = [p for p in layout.root.iterdir() if p.name.startswith(f"{ua.APP_OLD}-")]
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(files_under(kept[0]), {paths.SCHEMES_FALLBACK_NAME: b"personal"})
 
     def test_data_left(self):
         """还有没有用户数据：只剩空文件夹的不算，程序文件不算，往下几层有文件的算，名字带通配符的只看第一层。"""

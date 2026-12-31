@@ -101,7 +101,9 @@ def init(path=None) -> str:
         return CURRENT
     if path is None:
         try:
-            from .. import paths
+            # 这是整个进程第一次定设置和方案文件的位置，可能顺带把退回期间存的写回个人目录：先导入设置、方案两个模块，
+            # 让它们登记的内容检查和设置文件的备份规则（paths.register_storage）在写回时就用上。两个都不碰界面文字。
+            from .. import paths, prefs, schemes  # noqa: F401
 
             path = paths.state_path()
         except Exception:  # noqa: BLE001  找不到位置时按 Windows 的显示语言

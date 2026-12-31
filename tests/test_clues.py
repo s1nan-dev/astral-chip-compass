@@ -212,6 +212,14 @@ class SessionCluesTest(unittest.TestCase):
         self.assertTrue(s.undo_new_game())
         self.assertIs(s.game, old)
 
+    def test_manual_grant_keeps_unrecorded(self):
+        s = self.session
+        s.game.unrecorded = 1
+        self.assertTrue(s.add_chip(SRC))
+        self.assertEqual((s.settings.owned, s.game.unrecorded), ([SRC], 1))
+        self.assertTrue(s.add_chip("标靶"))
+        self.assertEqual(s.game.unrecorded, 0)
+
     def test_unrecorded_and_direct_untouched(self):
         s = self.session
         s.game.unrecorded = 1

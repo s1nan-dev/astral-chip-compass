@@ -53,6 +53,11 @@ class OfferLog:
         # 往上数的，不会跟别的局撞号，判新一局时不用清
         self.select_offers: dict[int, list[str]] = {}
 
+    def exchange_game(self, other: "OfferLog") -> None:
+        """保留窗口的回调，选择记录、对局编号和三选一编号跟着对局走。"""
+        for name in vars(self).keys() - {"_services", "_client", "_context"}:
+            vars(self)[name], vars(other)[name] = vars(other)[name], vars(self)[name]
+
     def new_id(self) -> str:
         return f"{datetime.now():%Y%m%d-%H%M%S}-{next(self._seq)}"
 

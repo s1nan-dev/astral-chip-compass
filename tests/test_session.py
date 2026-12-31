@@ -1310,6 +1310,30 @@ class UnrecordedGainTest(unittest.TestCase):
             s.on_stars(own(2))
         self.assertEqual(self.gains(), [])
 
+    def test_team_before_hud_and_repeated_frames(self):
+        s = self.session
+        offer = frame(OFFER_A, selected=0)
+        offer.team = True
+        s.on_frame(offer)
+        s.on_frame(offer)
+        close(s)
+        for _ in range(5):
+            s.on_stars(own(2))
+        self.assertEqual([e.count for e in self.gains()], [1])
+
+    def test_team_task_during_gain_grace(self):
+        s = self.session
+        s.on_stars(own(2))
+        offer = frame(OFFER_A, selected=0)
+        offer.team = True
+        self.assertEqual(s.on_frame(offer).state.source, "task")
+        close(s)
+        for _ in range(4):
+            s.on_stars(own(2))
+        self.assertIn(OFFER_A[0], s.settings.owned)
+        self.assertEqual([e.count for e in self.gains()], [1])
+        self.assertEqual(s.game.unrecorded, 1)
+
     def test_chip_select_appears_after_star_read(self):
         s = self.session
         s.on_stars(own(2))  # 新的星先亮，三选一随后出现
@@ -1568,12 +1592,16 @@ class EndlessPendingTest(unittest.TestCase):
     TASK = ["小猪存钱罐", "循环往复", "友情徽章"]  # 第一个蓝色：判成任务
     OTHER_UP = ["大背包", "书签", "标靶"]
     OTHER_TASK = ["标靶", "大背包", "书签"]
+    EXTRA = ["能量回收", "安全气囊", "额外电池"]  # 第一格是蓝色，判成任务
     ROW2 = (40, 45, 15)
 
     def setUp(self):
         self.db = load_db()
         self.s = ready(self.db, "凛")
         self.s.settings.star, self.s.settings.star_read = 2, True
+
+    def reading(self, owned):
+        return SimpleNamespace(is_panel=True, self_tab=True, owned=list(owned), unknown_slots=0, confidence=0.99)
 
     def offer(self, names, rnd=None, pick=None, team=False, probabilities=ROW2, rerolls=2):
         """一次三选一：先按 rnd 改现在的轮次（不给时不改），给推荐；pick 给了时选中第 pick 个、关掉。返回推荐事件。"""
@@ -1771,6 +1799,71 @@ class EndlessPendingTest(unittest.TestCase):
         self.assertTrue(s.resolve_missed("电磁炮"))
         self.assertEqual(s.game._endless_chip, "电磁炮")
         self.assertEqual(s.endless_given, 1)
+
+    def test_panel_corrected_endless_is_not_extra_pick(self):
+        """第 6 轮实际拿的是友情徽章、误记成循环往复，之后面板改正：第 8 轮的三选一不能当作循环往复给的额外那次；
+        传给引擎的局面和一开始就读对时一样（endless_given、endless_pending 相同）。"""
+        s = self.s
+        self.offer(self.LEVELUP, rnd=6, pick=1)  # 误记成循环往复
+        self.assertEqual(s.game._endless_due, 8)
+        ev = s.on_panel(self.reading(["友情徽章"]))
+        self.assertEqual((ev.kind, s.settings.owned), ("panel_read", ["友情徽章"]))
+        right = ready(self.db, "凛")
+        right.settings.star, right.settings.star_read = 2, True
+        right.settings.round = 6
+        right.on_frame(frame(self.LEVELUP, probabilities=self.ROW2))
+        right.on_frame(frame(self.LEVELUP, probabilities=self.ROW2, selected=0))
+        self.assertEqual(close(right).kind, "picked")
+        self.assertEqual(right.settings.owned, ["友情徽章"])
+        ev = self.offer(self.EXTRA, rnd=8)
+        right.settings.round = 8
+        right_ev = right.on_frame(frame(self.EXTRA, probabilities=self.ROW2))
+        self.assertEqual((ev.state.source, right_ev.state.source), ("task", "task"))
+        self.assertEqual((ev.state.endless_given, ev.state.endless_pending), (0, False))
+        self.assertEqual(
+            (ev.state.endless_given, ev.state.endless_pending),
+            (right_ev.state.endless_given, right_ev.state.endless_pending),
+        )
+
+    def test_endless_removed_then_back_keeps_given(self):
+        """额外那次开着时循环往复被「×」移出（这时 endless_given 为 0），在这一次里照样选了筹码；之后循环往复放回：仍算
+        额外那次给过了（endless_given 为 1、不再算还没给），和一直没移出时一样。"""
+        s = self.s
+        self.offer(self.LEVELUP, rnd=6, pick=1)
+        s.settings.round = 8
+        ev = s.on_frame(frame(self.EXTRA, probabilities=self.ROW2))
+        self.assertEqual(ev.state.endless_given, 1)
+        self.assertTrue(s.remove_chip("循环往复"))
+        self.assertEqual((s.endless_given, s.endless_pending), (0, False))
+        s.on_frame(frame(self.EXTRA, probabilities=self.ROW2, selected=0))
+        self.assertEqual(close(s).kind, "picked")
+        self.assertEqual(s.game._endless_chip, "能量回收")
+        self.assertTrue(s.add_chip("循环往复"))
+        self.assertEqual((s.endless_given, s.endless_pending), (1, False))
+        ev = self.offer(self.OTHER_TASK, rnd=9)
+        self.assertEqual((ev.state.endless_given, ev.state.endless_pending), (1, False))
+
+    def test_panel_removing_endless_clears_given(self):
+        """已经错误地认定了额外那次（正开着这一次，或选中的筹码已记下）之后，面板才把循环往复改掉：endless_given 也是 0。"""
+        for open_offer in (True, False):
+            with self.subTest(open_offer=open_offer):
+                self.setUp()
+                s = self.s
+                self.offer(self.LEVELUP, rnd=6, pick=1)  # 误记成循环往复
+                s.settings.round = 8
+                if open_offer:
+                    ev = s.on_frame(frame(self.EXTRA, probabilities=self.ROW2))
+                    self.assertEqual((ev.state.endless_given, s.game._endless_open), (1, True))
+                    owned = ["友情徽章"]
+                else:
+                    self.assertEqual(self.offer(self.EXTRA, rnd=8, pick=0).state.endless_given, 1)
+                    self.assertEqual((s.game._endless_open, s.game._endless_chip), (True, "能量回收"))
+                    owned = ["友情徽章", "能量回收"]
+                ev = s.on_panel(self.reading(owned))
+                self.assertEqual(ev.kind, "panel_read")
+                self.assertEqual(s.endless_given, 0)
+                st = s.build_state(frame(self.EXTRA, probabilities=self.ROW2))
+                self.assertEqual((st.endless_given, st.endless_pending), (0, False))
 
 
 class UndoNewGameTest(unittest.TestCase):
@@ -3226,7 +3319,7 @@ class HudParseTest(unittest.TestCase):
         return lines
 
     def test_every_map_is_recognised_from_its_full_task_panel(self):
-        """两两对比所有地图的任务：魔法学院的任务全都包含在海选赛运动场里，龙宫和淘汰赛共用 4 条。
+        """两两对比所有地图的任务：魔法学院普通到疯狂的任务全都包含在海选赛运动场里，龙宫和淘汰赛共用 4 条。
         读全自己的任务栏时，每张地图都要被唯一认出。"""
         for name, tasks in self.tasks.items():
             with self.subTest(map=name):
@@ -3234,9 +3327,27 @@ class HudParseTest(unittest.TestCase):
                 self.assertEqual(guess.map, name, guess.map_scores)
                 self.assertIn(guess.map_confidence, ("high", "medium"))
                 self.assertEqual(guess.map_candidates[0], name)
-        self.assertEqual(_guess_map(self.db, self.panel(self.tasks["魔法学院"])).map_confidence, "medium")
+        self.assertEqual(_guess_map(self.db, self.panel(self.tasks["魔法学院"])).map_confidence, "high")  # 含极限才有的几条
         self.assertEqual(_guess_map(self.db, self.panel(self.tasks["海选赛运动场"])).map_confidence, "high")
         self.assertEqual(_guess_map(self.db, self.panel(self.tasks["龙宫游乐园"])).map_confidence, "high")
+
+    def test_academy_panels(self):
+        """魔法学院各难度任务栏上实际出现的几条，简体、繁体都认得出：普通到疯狂的两条路线和海选赛运动场打平，判为现役的
+        魔法学院（匹配度中）；极限的开局、当选以后都有别的地图没有的任务（匹配度高）。"""
+        info = json.loads((PROJECT / "data" / "maps.json").read_text(encoding="utf-8"))["魔法学院"]
+        hant = dict(zip(info["tasks"], info["hant_tasks"]))
+        fighter, tea3, tea8, guard2, wizard3, guard4, any3, any6, duelist, archmage, hp_a, hp_b = info["tasks"]
+        for panel, want in (
+                ((fighter, tea3, tea8, guard2), "medium"),  # 代理院长线
+                ((fighter, guard4, tea3, guard2), "medium"),  # 学院安全官线，普通、困难
+                ((fighter, guard4, wizard3, guard2), "medium"),  # 学院安全官线，噩梦、疯狂
+                ((tea3, any3, any6), "high"),  # 极限开局
+                ((duelist, hp_a), "high"),  # 极限，安全官当选以后只剩这两条
+                ((archmage, hp_b), "high")):  # 极限，院长当选以后只剩这两条
+            for lines in (panel, [hant[t] for t in panel]):
+                with self.subTest(panel=lines):
+                    guess = _guess_map(self.db, self.panel(lines))
+                    self.assertEqual((guess.map, guess.map_confidence), ("魔法学院", want))
 
     SHARED = ["击倒大嗓门和练家子", "击倒 2 只蟹布罗", "击倒 2 只虾布罗", "击倒 3 只金小鱼"]  # 龙宫和淘汰赛共有的任务
 
@@ -3324,7 +3435,7 @@ class HudParseTest(unittest.TestCase):
                     self.assertEqual((trad.map, trad.map_confidence, trad.map_scores, trad.map_candidates),
                                      (simp.map, simp.map_confidence, simp.map_scores, simp.map_candidates))
         trad = _guess_map(self.db, self.panel(maps["魔法学院"]["hant_tasks"]))
-        self.assertEqual((trad.map, trad.map_confidence), ("魔法学院", "medium"))
+        self.assertEqual((trad.map, trad.map_confidence), ("魔法学院", "high"))
 
     def test_task_spellings_count_once(self):
         """同一条任务的简体、繁体写法都读到了（两行各对上一种写法）：这条任务只算对上一次。"""

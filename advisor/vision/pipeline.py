@@ -919,6 +919,12 @@ class FrameProcessor:
         with compute_outside(self.lock), _ui_first():
             return self._call(events, self.session.on_frame, seen)
 
+    def _contend_possible(self) -> bool:
+        """现在会不会出现选转变方向的竞争界面（WatchHints.contend_possible）：看上一帧留下的提示，不为它另外进锁。没有提示时按
+        会算；提示旧了、没有时，Session.on_contend 自己另核一次地图，下一帧就有新的提示。"""
+        last = self._last_hints
+        return last is None or last.contend_possible
+
     def _hint(self) -> WatchHints:
         """这一帧要看的提示（session.WatchHints）。这一帧还没在锁里调过 Session、还没有一份时，在锁里取一份：一帧最多为它
         进这一次锁。之后每次调完 Session 都换新的（_renew）：这一帧前面各步改的都看得到；界面线程在两次调用之间改的要到下一次
@@ -1040,6 +1046,11 @@ class FrameProcessor:
             if seen is not None:
                 self._not_select.interrupt()
                 return seen
+        if self._contend_entry is not None and not self._contend_possible():
+            # 记下竞争界面以后才认出是别的地图：那一条作废，这一帧重新认
+            if self._not_select.entry is self._contend_entry:
+                self._not_select.entry = None
+            self._contend_entry = None
         if self._not_select.same(img, now, force):
             # 沿用「不是三选一」的结论：记下那一条时认出的是竞争界面的，这一帧也还是
             self.contend_visible = (self._contend_entry is not None
@@ -1114,7 +1125,8 @@ class FrameProcessor:
                 log_error("三选一快读出错，这一次改用完整读", traceback.format_exc())
             if seen is not None:
                 return seen, {"how": "fast"}
-        seen = _timed("select", read_chip_select, img, self.db, info=info)
+        # 当前地图没有会转变的筹码时不往转变方向的竞争界面上认（快读遇到像它的一律退回这里，不用另外告诉它）
+        seen = _timed("select", read_chip_select, img, self.db, info=info, contend=self._contend_possible())
         if seen is not None:
             found = select_layout(img.shape, seen, info.get("lines"))
             if found is not None:

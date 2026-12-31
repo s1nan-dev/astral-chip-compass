@@ -61,6 +61,34 @@ class TakeBackTest(unittest.TestCase):
         self.assertIsNone(paths._take_back(self.fallback, self.personal))
         self.assertEqual(self.personal.read_bytes(), b'{"hotkey": "F6"}')
 
+    def test_opt_out_in_fallback_survives_migration(self):
+        from advisor.prefs import Settings
+
+        Settings(hero="凛", report_enabled=True, report_install="a" * 32).save(self.personal)
+        self.write(self.personal, self.personal.read_bytes(), 0)
+        Settings(hero="芬妮", report_enabled=False).save(self.fallback)
+        self.write(self.fallback, self.fallback.read_bytes(), 10)
+        self.assertIsNone(paths._take_back(self.fallback, self.personal))
+        self.personal.write_bytes(b"{")
+        restored = Settings.load(self.personal)
+        self.assertEqual((restored.report_enabled, restored.report_install, restored.hero), (False, "", "凛"))
+
+    def test_invalid_scheme_structure_preserves_recoverable_backup(self):
+        from advisor.schemes import SchemeStore, Scheme
+
+        personal = self.base / paths.SCHEMES_NAME
+        alternate = self.base / paths.SCHEMES_FALLBACK_NAME
+        backup = fileio.backup_path(personal)
+        SchemeStore(personal).add(Scheme(hero="芬妮", name="可恢复", tiers={"标靶": "core"}))
+        good = personal.read_bytes()
+        backup.write_bytes(good)
+        self.write(personal, b"{}", 0)
+        SchemeStore(alternate).add(Scheme(hero="芬妮", name="新方案", tiers={"书签": "first"}))
+        self.write(alternate, alternate.read_bytes(), 10)
+        self.assertIsNone(paths._take_back(alternate, personal))
+        self.assertEqual(SchemeStore(personal).schemes("芬妮")[0].name, "新方案")
+        self.assertEqual(backup.read_bytes(), good)
+
     def test_broken_personal_file_does_not_replace_good_bak(self):
         """个人目录里的那份写坏了（不是完整的 JSON）：写回较新的退回文件时，坏内容不盖掉还能用的 .bak。"""
         bak = self.base / "state.json.bak"

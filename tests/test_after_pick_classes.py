@@ -47,7 +47,7 @@ class AfterPickClassesTest(unittest.TestCase):
         sword = adv.evals[2]
         combo = next(p for p in sword.parts if p.origin == "school_build")
         self.assertEqual(combo.short, "之后获得配套筹码 47%")
-        self.assertAlmostEqual(sword.total, 7.79, places=2)
+        self.assertAlmostEqual(sword.total, 7.75, places=2)
         self.assertEqual(adv.best, "友情徽章")
         # 剩 4 次刷新、之后约 1.9 次三选一：按 2 次留、再多留 1 次以防估少，多出来的 1 次不计代价
         self.assertEqual((adv.reroll.kept, adv.reroll.spare), (3, 1))

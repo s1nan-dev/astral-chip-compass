@@ -158,7 +158,7 @@ LOG_SHOWN = "新版本的悬浮窗出来了"
 # 等新版本、等换版本程序回话的结果（_wait_ready）：事件触发了、到时间还在运行、先结束了
 READY, RUNNING, EXITED = "ready", "running", "exited"
 # 删一个换版本用的文件夹的结果（_discard）：删掉了（或者本来就没有）、里面有用户数据或是链接所以留着、删不掉
-GONE, KEPT, STUCK = "gone", "kept", "stuck"
+GONE, KEPT, STUCK, UNKNOWN = "gone", "kept", "stuck", "unknown"
 
 STAMP = "%Y%m%d-%H%M%S"  # 另起名的「名字-时间」里的时间
 # 换版本用、可以删的文件夹：app.next、app.old、app.failed 和它们另起名的「名字-时间」（重名时再接 -2、-3……）
@@ -174,7 +174,8 @@ KEPT_LOG_MAX = update_log.KEPT_LOG_MAX
 LATE_SKIP = (*paths.USER_FILES, *paths.USER_ASSET_RECORDS)
 VERSION_RE = re.compile(r"(\d{1,9})\.(\d{1,9})\.(\d{1,9})", re.ASCII)
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
-JSON_LIMIT = 64 * 1024  # ready.json、result.json 最多读这么大
+JSON_LIMIT = 64 * 1024
+READY_LIMIT = 16 * 1024 * 1024  # 备好标记还包含发行包逐项的相对路径和文件大小
 
 
 @dataclass(frozen=True)
@@ -204,12 +205,13 @@ def pending(root: Path | str, current: str) -> dict | None:
     """有没有备好、该换的新版本：下面几条都满足时返回 ready.json 的内容，否则 None。
     - update\\ready.json 完整（format、version、sha256、prepared 都对）；
     - 版本比 current 新（按数字逐段比）；
-    - update\\new\\app\\ACC.exe 在；
+    - ready.json 里的文件清单列的都在 update\\new 里、大小对（没有清单、不全时删掉 ready.json，由这一版重新准备）；
     - 没有换版本程序正在换这个根；
     - 这个版本没换上的次数还不到 MAX_FAILED 次，也没有退回过（退回过的不再自动换，不然旧版本一启动又起它，来回循环）；
     - 这个版本上次没换上的话，那个结果已经读走（take_result，旧版本显示过提示）：没换上以后不马上再换，等用户下一次自己启动。
     没换上的结果早于 ready.json（没换上以后又下好了一遍，_superseded）时，后两条不看那份结果。
-    只读，不删任何东西：刚换完的新版本启动时也调用它，这时换版本程序可能还在运行。开发版里一律为 None；查的时候出错也为 None。"""
+    除了上面作废不全的 ready.json，不删任何东西：刚换完的新版本启动时也调用它，这时换版本程序可能还在运行。
+    开发版里一律为 None；查的时候出错也为 None。"""
     if not paths.is_frozen():
         return None
     try:
@@ -325,9 +327,7 @@ def _pending(root: Path, current: str) -> dict | None:
     ready = _read_ready(root)
     if ready is None or not _newer(ready["version"], current):
         return None
-    if not (root / UPDATE_DIR / NEW_DIR / APP / EXE).is_file():
-        return None
-    if _update_running(root):
+    if _update_running(root) or not _complete(root, ready):
         return None
     result = _read_result(root)
     if result is not None and result["version"] == ready["version"] and not _superseded(ready, result):
@@ -447,7 +447,10 @@ def _finish_interrupted(root: Path, result: dict, log: _Log) -> dict | None:
     log("上次换版本没做完（两次改名以后换版本程序就退出了），app 里已经是这个版本：补搬用户数据，结果改成换好了")
     old = root / APP_OLD
     if os.path.isdir(old) and not _is_link(old):
-        _move_data(old, root / APP, log, f"{APP_OLD} → {APP}", skip=LATE_SKIP)
+        try:
+            _move_data(old, root / APP, log, f"{APP_OLD} → {APP}", skip=LATE_SKIP)
+        except OSError:
+            return None
     record = {**result, "status": OK, "reason": "", "time": _now(), "done": True,
               "attempts": max(result["attempts"] - 1, 0)}  # 「没做完」那一份加过的一次不算
     record.pop("taken", None)
@@ -477,10 +480,14 @@ def _cleanup(root: Path, result: dict, log: _Log) -> None:
     for name in ROOT_FILES:
         if not _clear_root_leftovers(root, name, log):
             again = True
-    slots = _slots(root)
+    try:
+        slots = _slots(root)
+    except OSError as e:
+        log(f"无法列出旧版本文件夹（{_brief(e)}），留待下次清理")
+        return
     newest = _newest_failed(slots)
     for path in slots:
-        if path != newest and _discard(root, path, log) == STUCK:
+        if path != newest and _discard(root, path, log) in (STUCK, UNKNOWN):
             again = True
     update = root / UPDATE_DIR
     if _retry_later(root, result):
@@ -595,6 +602,41 @@ def _other_download(update: Path, result: dict) -> bool:
 # ---------------------------------------------------------------- 换版本程序
 
 
+def _complete(root: Path, ready: dict, copied: Path | None = None, *, legacy: bool = False) -> bool:
+    """清单来自已核对的发行包。复制前检查备好目录，替换前检查将要换入的副本。
+
+    legacy：换版本程序核对时为真。ready.json 是正在运行的旧版本写的，还不写文件清单的旧版本备好的标记没有 files 这一项；
+    这时作废它的话，旧版本重新准备出来的照样没有清单，永远换不上，所以只照原来的做法确认新版本的主程序在。"""
+    sizes = ready.get("files")
+    if sizes is None and legacy:
+        exe = copied / EXE if copied is not None else root / UPDATE_DIR / NEW_DIR / APP / EXE
+        return exe.is_file()
+    source = root / UPDATE_DIR / NEW_DIR
+    names = {name.casefold() for name in sizes} if isinstance(sizes, dict) else set()
+    valid = f"{APP}/{EXE}".casefold() in names and ROOT_FILES[0].casefold() in names
+    if valid:
+        for name, size in sizes.items():
+            parts = name.split("/")
+            if (not _is_int(size) or size < 0 or "\\" in name or ":" in name
+                    or any(part in ("", ".", "..") for part in parts)):
+                valid = False
+                break
+            path = (copied.joinpath(*parts[1:]) if copied and parts[0].casefold() == APP.casefold()
+                    else source.joinpath(*parts))
+            try:
+                info = path.lstat()
+            except (OSError, ValueError):
+                valid = False
+                break
+            if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+                valid = False
+                break
+    if not valid and _read_ready(root) == ready:
+        # 旧标记缺少清单，也要允许重新准备同一版本。
+        _unlink_quietly(root / UPDATE_DIR / READY_NAME)
+    return valid
+
+
 def _self_check(root: Path, own: str) -> str | None:
     """换版本程序第 1 步的核对（自己在 update\\new\\app 里已经由 _root_of 核对过）：不对时返回原因（写进记录）。"""
     ready = _read_ready(root)
@@ -602,6 +644,8 @@ def _self_check(root: Path, own: str) -> str | None:
         return "没有「已备好」记号（update\\ready.json），或者读不出"
     if ready["version"] != own:
         return f"「已备好」记号里的版本 {ready['version']} 和自己的版本 {own} 不同"
+    if not _complete(root, ready, legacy=True):
+        return "新版本的文件不完整，需要重新准备"
     if not (root / APP / EXE).is_file():
         return f"旧版本的程序（{APP}\\{EXE}）不在"
     return None
@@ -701,6 +745,10 @@ class _Apply:
         self.log(f"复制好了：update\\{NEW_DIR}\\{APP} → {APP_NEXT}（{time.monotonic() - started:.1f} 秒）")
 
     def swap_in(self) -> None:
+        ready = _read_ready(self.root)
+        if not ready or ready["version"] != self.version or not _complete(self.root, ready, self.next, legacy=True):
+            self.log("新版本文件缺少或大小不符，保留旧版本")
+            raise _Fail(REASON_LAUNCH_REFUSED)
         _clear_slot(self.root, APP_OLD, self.log)
         deadline = time.monotonic() + RENAME_WAIT_S
         while True:
@@ -998,35 +1046,33 @@ def _user_data(folder: Path) -> list[str]:
     for rel in paths.USER_DATA_NAMES:
         if any(c in rel for c in "*?["):
             if names is None:
-                try:
-                    names = sorted(os.listdir(folder))
-                except OSError:
-                    names = []
+                # 无法枚举时不能断言没有退回文件，调用方必须停止删除、搬移或复制。
+                names = sorted(os.listdir(folder))
             found += [name for name in names if fnmatch.fnmatch(name, rel) and name not in found]
-        elif os.path.lexists(folder / rel):
+        else:
+            # lexists 还会把拒绝访问当作文件不存在。
+            try:
+                (folder / rel).lstat()
+            except FileNotFoundError:
+                continue
             found.append(rel)
     return found
 
 
 def _has_content(path: Path) -> bool:
-    """path 是文件、链接，或者是往下各层里有文件、链接的文件夹：算有东西；不在、只有空文件夹不算。查不了时算有。"""
+    """只有空文件夹不算有数据。子目录也必须查得清，无法确认时由调用方保留原目录。"""
     try:
         info = os.lstat(path)
     except FileNotFoundError:
         return False
-    except OSError:
-        return True
     if not stat.S_ISDIR(info.st_mode) or _is_link(path):
         return True
-    try:
-        with os.scandir(path) as entries:
-            for entry in entries:
-                if entry.is_symlink() or entry.is_junction() or not entry.is_dir(follow_symlinks=False):
-                    return True
-                if _has_content(Path(entry.path)):
-                    return True
-    except OSError:
-        return True
+    with os.scandir(path) as entries:
+        for entry in entries:
+            if entry.is_symlink() or entry.is_junction() or not entry.is_dir(follow_symlinks=False):
+                return True
+            if _has_content(Path(entry.path)):
+                return True
     return False
 
 
@@ -1039,7 +1085,12 @@ def _move_data(src: Path, dst: Path, log: _Log, label: str, *, skip: tuple[str, 
     """把 src 里的用户数据搬进 dst（同一个盘上改名，不复制），返回搬了的。dst 里已有同名的不覆盖，留在 src 里；搬不动的
     （被占着，最多试 RENAME_WAIT_S 秒）也留在 src 里；名字合 skip 里的通配符的不搬：都记一笔。用户数据不会丢，只是没搬过去。"""
     moved, kept = [], []
-    for rel in _user_data(src):
+    try:
+        items = _user_data(src)
+    except OSError as e:
+        log(f"{src.name} 无法核对用户数据（{_brief(e)}），保留原处")
+        raise
+    for rel in items:
         if any(fnmatch.fnmatch(rel, pattern) for pattern in skip):
             kept.append(rel)
             log(f"用户数据 {rel}：正在运行的程序已经用上了自己那一份，不搬，留在 {src.name}")
@@ -1071,14 +1122,23 @@ def _slot_check(root: Path, path: Path) -> None:
 def _discard(root: Path, path: Path, log: _Log) -> str:
     """删掉根下换版本用的文件夹 path（app.next、app.old、app.failed 和它们另起名的）：删掉了（或本来就没有）返回 GONE；它是
     链接、或者里面还有用户数据（USER_DATA_NAMES 列的还在，只剩空文件夹的不算），留着、记一笔，返回 KEPT；删不掉（删了一半，
-    剩下的都不是用户数据）返回 STUCK。"""
+    剩下的都不是用户数据）返回 STUCK。无法判断时返回 UNKNOWN，保留原处以便重试。"""
     _slot_check(root, path)
-    if not os.path.lexists(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
         return GONE
+    except OSError as e:
+        log(f"{path.name} 无法查看（{_brief(e)}），留待下次清理")
+        return UNKNOWN
     if _is_link(path):
         log(f"{path.name} 是链接，不删")
         return KEPT
-    left = _data_left(path)
+    try:
+        left = _data_left(path)
+    except OSError as e:
+        log(f"{path.name} 无法核对用户数据（{_brief(e)}），留待下次清理")
+        return UNKNOWN
     if left:
         log(f"{path.name} 里还有用户数据（{'、'.join(left)}），留着")
         return KEPT
@@ -1095,7 +1155,8 @@ def _clear_slot(root: Path, name: str, log: _Log) -> None:
     """要用根下的 name（app.next、app.old、app.failed）之前把它腾出来：按删除的规矩删；删不了（有用户数据、删不掉）就改名成
     「名字-时间」留着，不覆盖。改名也不行时报 _Fail。"""
     path = root / name
-    if not os.path.lexists(path) or _discard(root, path, log) == GONE:
+    # 查不清里面有没有用户数据（UNKNOWN）时同样只改名、不删：退回旧版本也要先腾出 app.failed，不能因此卡住
+    if _discard(root, path, log) == GONE:
         return
     try:
         aside = _aside(root, path)
@@ -1129,11 +1190,7 @@ def _stamp() -> str:
 
 def _slots(root: Path) -> list[Path]:
     """根下换版本用的文件夹（SLOT 的名字），按名字排序。"""
-    try:
-        names = os.listdir(root)
-    except OSError:
-        return []
-    return sorted(root / name for name in names if SLOT.fullmatch(name))
+    return sorted(root / name for name in os.listdir(root) if SLOT.fullmatch(name))
 
 
 def _newest_failed(slots: list[Path]) -> Path | None:
@@ -1248,14 +1305,14 @@ def _copy_tree(src: Path, dst: Path) -> None:
 # ---------------------------------------------------------------- ready.json、result.json、记录
 
 
-def _read_json(path: Path) -> dict | None:
+def _read_json(path: Path, limit: int = JSON_LIMIT) -> dict | None:
     """读一个不大的 JSON 文件；不在、太大、读不出、不是对象时为 None。"""
     try:
         with open(path, "rb") as f:
-            data = f.read(JSON_LIMIT + 1)
+            data = f.read(limit + 1)
     except OSError:
         return None
-    if len(data) > JSON_LIMIT:
+    if len(data) > limit:
         return None
     try:
         value = json.loads(data.decode("utf-8-sig"))
@@ -1271,7 +1328,7 @@ def _is_int(value) -> bool:
 def _read_ready(root: Path) -> dict | None:
     """update\\ready.json：format 是 FORMAT、version 形如数字.数字.数字、sha256 是 64 位小写十六进制、prepared 是不空的字符串时
     返回它的内容，否则 None。"""
-    data = _read_json(root / UPDATE_DIR / READY_NAME)
+    data = _read_json(root / UPDATE_DIR / READY_NAME, READY_LIMIT)
     if data is None or not _is_int(data.get("format")) or data["format"] != FORMAT:
         return None
     ver, sha, prepared = data.get("version"), data.get("sha256"), data.get("prepared")

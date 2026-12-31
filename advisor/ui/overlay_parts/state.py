@@ -173,6 +173,7 @@ class SessionAPI(Protocol):
     settings: SettingsAPI
     game: GameAPI
     eventlog: EventLogAPI
+    select: object  # 三选一的状态机（SelectTracker）：换手上的对局时看三选一是不是还显示着（visible）
     games: int  # 判过几次新的一局
     hant_game: bool  # 这次运行里认出游戏是繁体中文（三选一读到的标题）
     game_quiet: bool  # 连着一阵子看不到对局里的读数（中途退出、回到了大厅等），当作不在对局里了

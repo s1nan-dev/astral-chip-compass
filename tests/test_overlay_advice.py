@@ -13,7 +13,8 @@ from advisor import cli  # noqa: E402
 from advisor.data import load_db, LEVEL_NIGHTMARE, _merge_players  # noqa: E402
 from advisor.engine import NEED_ORIGIN, ChipEval, Part, TierAhead, advise  # noqa: E402
 from advisor.pool import Teammate, State  # noqa: E402
-from advisor.session import Event  # noqa: E402
+from advisor.session import Event
+from advisor.schemes import Scheme  # noqa: E402
 from advisor.ui.text import advice_summary, reason_lines, breakdown_html, advice_text
 from advisor.ui.overlay_parts.app import UiSettings, OverlaySession
 from advisor.ui.text import reroll_conflict, part_pill, CAPTION_COLOR, lookahead_pill, tag_pill, reroll_info, DIM_COLOR, option_views, WARN_COLOR, reroll_reason, reason_pills, breakdown_rows, SUPERSEDED_LAST, reroll_pills, SHORT_LIMIT, ReasonPill, reroll_chance_hidden, rival_word, option_pills, CHAIN_PREMISE, best_chip, OK_COLOR, LOOKAHEAD_MIN, TIER_AHEAD_MIN, scheme_ahead, part_label, net_parts  # noqa: E402
@@ -63,6 +64,54 @@ class FixCandidateTest(unittest.TestCase):
         ev = self.session.on_frame(None)
         self.assertEqual((ev.kind, ev.chip), ("picked", "小猪存钱罐"))
         self.assertEqual(self.session.fixes, {})  # 三选一关掉后改正作废
+
+    def fenni(self):
+        s = OverlaySession(self.db, UiSettings(hero="芬妮", round=2, star=1, star_read=True))
+        s.game.seen_hero = "芬妮"
+        return s
+
+    def test_correct_only_map_evidence(self):
+        base = Scheme(hero="芬妮", name="通用", tiers={"大背包": "core"})
+        alt = Scheme(hero="芬妮", name="学院", tiers={"拳击手套-初级": "core"}, maps=["魔法学院"])
+        s = self.fenni()
+        s.scheme_for, s.schemes_of = lambda _: base, lambda _: [base, alt]
+        ev = s.on_frame(frame(["佐茶蛋糕", "拳击手套-初级", "大背包"]))
+        self.assertEqual(ev.advice.best, "拳击手套-初级")
+        ev = s.fix_candidate(0, "标靶")
+        self.assertEqual((ev.state.map, s.scheme_choice().used, ev.advice.best), (None, base, "大背包"))
+        s.set_map("魔法学院")
+        s.fix_candidate(0, "缓冲盾牌")
+        self.assertTrue(s.map_locked)
+
+    def test_correct_source_before_endless_pick(self):
+        s = self.fenni()
+        s.on_frame(frame(["标靶", "循环往复", "大背包"], selected=1))
+        self.assertEqual(s.fix_candidate(0, "书签").state.source, "task")
+        s.on_frame(None)
+        s.on_frame(None)
+        self.assertEqual(s.settings.owned, ["循环往复"])
+        self.assertEqual((s.game._endless_due, s.game._game_opens, s.game._ledger_opens), (5, 0, 0))
+
+    def test_brief_zero_keeps_corrected_pick(self):
+        names = ["标靶", "拳击手套-初级", "大背包"]
+        s = self.session
+        s.on_frame(frame(names))
+        s.fix_candidate(0, "缓冲盾牌")
+        for n in (0, 2):
+            s.on_frame(frame(names, selected=0, rerolls=n))
+        s.on_frame(None)
+        self.assertEqual(s.on_frame(None).chip, "缓冲盾牌")
+        self.assertEqual(s.settings.owned, ["缓冲盾牌"])
+
+    def test_missing_count_then_last_reroll(self):
+        s = self.session
+        names = ["标靶", "拳击手套-初级", "大背包"]
+        s.on_frame(frame(names, rerolls=1))
+        s.fix_candidate(0, "缓冲盾牌")
+        s.on_frame(frame(names, rerolls=None))
+        self.assertEqual(s.applied, {0: "缓冲盾牌"})
+        s.on_frame(frame(["标靶", "书签", "大背包"], rerolls=0))
+        self.assertEqual((s.applied, s.fixes), ({}, {}))
 
     def test_reroll_drops_fix(self):
         clock = [0.0]

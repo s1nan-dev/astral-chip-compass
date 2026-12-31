@@ -64,8 +64,8 @@ from advisor.engine import (
 )
 from advisor.engine.context import harmonic
 from advisor.engine.parts import default_player_match, income_part
-from advisor.engine.reroll import chance_before
-from advisor.engine.scheme_rank import lost_text, place_class, place_level
+from advisor.engine.reroll import chance_before, reroll_dists, reroll_levels
+from advisor.engine.scheme_rank import effective, lost_text, place_class, place_level
 from advisor.pool import State, Teammate
 from advisor.session import Session, Settings, _event_record
 from tests.test_engine_sanity import random_case
@@ -559,12 +559,12 @@ class RerollRuleTest(Base):
         tip = ui_text.scheme_reroll_pills(adv, st.rerolls)[0].tip
         self.assertIn("刷新次数紧", tip)
         self.assertIn("算上用掉一次刷新的代价", tip)
-        # 换一张更高的未标记（可口糖果）：刷出排在它前面的不到一半（约 39%），只写概率，不另加「预计不如」
+        # 换一张更高的未标记（可口糖果）：刷出排在它前面的不到一半（约 41%），只写概率，不另加「预计不如」
         adv = advise(self.db, st, ["安全气囊", "可口糖果", "夹心饼干-一般"], scheme=empty)
         v = self.view(adv)
         self.assertEqual((adv.evals[v.compare].chip.name, v.verdict, adv.best), ("可口糖果", VERDICT_WORSE, "可口糖果"))
         self.assertLess(v.p_before, 0.5)
-        self.assertEqual(self.reroll_texts(adv, st)[:2], ["37% 概率刷出排在可口糖果前面的筹码", "消耗 1 次刷新"])
+        self.assertEqual(self.reroll_texts(adv, st)[:2], ["41% 概率刷出排在可口糖果前面的筹码", "消耗 1 次刷新"])
         tip = ui_text.scheme_reroll_pills(adv, st.rerolls)[0].tip
         self.assertIn("排在「可口糖果」前面的筹码", tip)
         self.assertNotIn("刷新次数紧", tip)
@@ -594,7 +594,7 @@ class RerollRuleTest(Base):
         from advisor.ui import text as ui_text
         pills = ui_text.scheme_reroll_pills(adv, st.rerolls)
         self.assertEqual([p.text for p in pills],
-                         ["预计不如速度轮滑-中级", "62% 概率刷出排在速度轮滑-中级前面的筹码", "留 2 次，多出 3 次不必留"])
+                         ["预计不如速度轮滑-中级", "61% 概率刷出排在速度轮滑-中级前面的筹码", "留 2 次，多出 3 次不必留"])
         self.assertIn("但刷新会放弃本次的三个候选筹码：综合最多连续刷新 3 次可能出现的筹码", pills[0].tip)
         self.assertIn("（之后的筹码三选一留 2 次刷新，含以防估少多留的 1 次；多出来的 3 次可以连续使用）", pills[0].tip)
         self.assertNotIn("刷新次数紧", pills[0].tip)
@@ -1866,6 +1866,80 @@ class DemotionTest(Base):
         alone = plan(("ATM机", "second"), ("书签", "avoid"), ("大背包", "avoid"), hero="帕露南")
         adv = advise(self.db, self.state(3, 12), ["ATM机", "书签", "大背包"], scheme=alone)
         self.assertEqual((adv.ranking.reroll.basis, adv.ranking.reroll.level), (BASIS_UNMARKED, 1))
+
+    def test_effective_level(self):
+        # 有效档位的级数对任意筹码名都能算：推荐降成可选（3 → 2）、可选降成未标记（2 → 1）；必选不降、不选不变；
+        # 没标的按未标记（1）、被锁流派的没标筹码按 0；轮次读不出时不降（和 demotion 同一个条件）
+        sch = plan(("银行卡-用不完", "core"), ("ATM机", "first"), ("“8面”骰子", "second"), ("缓冲盾牌", "second"),
+                   ("银行卡-余额少", "avoid"), hero="帕露南")
+        sc = Scorer(self.db, self.state(3, 12), scheme=sch)
+        self.assertEqual((sc.level("银行卡-用不完"), sc.effective_level("银行卡-用不完")), (4, 4))
+        self.assertEqual((sc.level("ATM机"), sc.effective_level("ATM机")), (3, 2))
+        self.assertEqual((sc.level("“8面”骰子"), sc.effective_level("“8面”骰子")), (2, 1))
+        self.assertEqual((sc.level("缓冲盾牌"), sc.effective_level("缓冲盾牌")), (2, 2))  # 非收入类不降
+        self.assertEqual((sc.level("银行卡-余额少"), sc.effective_level("银行卡-余额少")), (0, 0))
+        self.assertEqual((sc.level("书签"), sc.effective_level("书签")), (1, 1))
+        from advisor.schemes import school_of
+        locked = next(c.name for c in self.db.chips.values() if school_of(self.db, c.name) in sc.scheme_locked
+                      and c.name not in sc.marks)
+        self.assertEqual((sc.level(locked), sc.effective_level(locked)), (0, 0))
+        # 同一张查两次用的是缓存，结果不变
+        self.assertEqual(sc.effective_level("ATM机"), 2)
+        unknown_round = Scorer(self.db, self.state(3, None), scheme=sch)
+        self.assertEqual((unknown_round.level("ATM机"), unknown_round.effective_level("ATM机")), (3, 3))
+
+    def test_reroll_uses_effective_level(self):
+        # 帕露南 3 星第 12 轮、魔法学院、筹码商店、剩 5 次刷新：方案把三张收入类筹码标成推荐、摩托头盔-高级标成可选，
+        # 眼前三张候选是摩托头盔-高级、速度轮滑-中级、拳击手套-中级。刷新池里的三张收入筹码按降档后的可选算后，刷出
+        # 更高一档（推荐、必选）的机会为 0，首推不再是刷新，按分值算刷新也不如摩托头盔-高级
+        sch = plan(("银行卡-用不完", "first"), ("ATM机", "first"), ("“8面”骰子", "first"),
+                   ("摩托头盔-高级", "second"), hero="帕露南")
+        offer = ["摩托头盔-高级", "速度轮滑-中级", "拳击手套-中级"]
+        adv = advise(self.db, self.state(3, 12, source="shop"), offer, scheme=sch)
+        self.assertEqual(adv.best, "摩托头盔-高级")
+        self.assertEqual(self.order_names(adv), ["摩托头盔-高级", REROLL, "速度轮滑-中级", "拳击手套-中级"])
+        v = adv.ranking.reroll
+        self.assertEqual((v.level, v.p_up, v.verdict), (2, 0.0, VERDICT_WORSE))
+        sc = Scorer(self.db, self.state(3, 12, source="shop"), scheme=sch)
+        for name in ("银行卡-用不完", "ATM机", "“8面”骰子"):
+            self.assertEqual((sc.level(name), sc.effective_level(name)), (3, 2))
+        levels = reroll_levels(sc, offer)[0]
+        self.assertEqual(levels[3:], [0.0, 0.0])
+        self.assertGreater(levels[2], 0.0)
+
+    def test_effective_level_matches_cards(self):
+        # 同一个局面下，卡片上每张候选按 demotion、effective 定的有效档位和 effective_level 对它算出来的逐张相同：
+        # 刷新估值和卡片排先后用的是同一个口径（各档、各轮次、轮次读不出、地图待识别都试）
+        sch = plan(("银行卡-用不完", "core"), ("ATM机", "first"), ("“8面”骰子", "second"), ("银行卡-余额少", "second"),
+                   ("缓冲盾牌", "first"), ("书签", "avoid"), hero="帕露南")
+        offers = (["ATM机", "“8面”骰子", "缓冲盾牌"], ["银行卡-余额少", "银行卡-用不完", "书签"],
+                  ["“8面”骰子", "大背包", "标靶"])
+        seen = set()
+        for rnd in (2, 6, 9, 12, None):
+            for map_name in ("魔法学院", None):
+                for offer in offers:
+                    st = self.state(3, rnd, map=map_name)
+                    adv = advise(self.db, st, offer, scheme=sch)
+                    sc = Scorer(self.db, st, offer=offer, scheme=sch)
+                    for i, e in enumerate(adv.evals):
+                        if e.unrecorded or e.superseded_by:
+                            continue
+                        demoted = adv.ranking.demotions[i]
+                        want = place_level(effective(adv.ranking.places[i], demoted))
+                        with self.subTest(rnd=rnd, map=map_name, chip=e.chip.name):
+                            self.assertEqual(sc.effective_level(e.chip.name), want)
+                        seen.add(demoted is not None)
+        self.assertEqual(seen, {True, False})  # 降档和不降的都碰到了
+
+    def test_chance_before_uses_effective_level(self):
+        # 可选降成未标记以后，刷新池里这张收入筹码排在总分高的未标记候选前面按总分比，不再一律算在前面
+        sch = plan(("ATM机", "second"), hero="帕露南")
+        offer = ["速度轮滑-中级", "拳击手套-中级", "摩托头盔-高级"]
+        sc = Scorer(self.db, self.state(3, 12), scheme=sch)
+        self.assertEqual((sc.level("ATM机"), sc.effective_level("ATM机")), (2, 1))
+        self.assertTrue(any("ATM机" in value for _, _, value in reroll_dists(sc, offer)))
+        self.assertEqual(reroll_levels(sc, offer)[0][2:], [0.0, 0.0, 0.0])
+        self.assertEqual(chance_before(sc, offer, 1e9, 1), 0.0)
 
 
 LOST_GROUP = {"": 0, LOST_FIRST: 1, LOST_CORE: 2}

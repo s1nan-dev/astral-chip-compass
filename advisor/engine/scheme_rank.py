@@ -5,7 +5,8 @@
 
 按档位排的三处例外（advise_scheme 的先后）：
 - 收入降档：标了推荐、可选的收入类筹码，只按剩下几次兑现算、收入扣掉一半以上（rules.toml [scheme] income_demote；满 3 星
-  后的减半不算进去）时按低一档排，排在那一档已有的候选后面（Demotion）；
+  后的减半不算进去）时按低一档排，排在那一档已有的候选后面（Demotion）；刷新估值里筹码池里的筹码也按同一个有效档位算
+  （effective_level）；
 - 同一档的推荐、可选先照顺位，后一张的档位前瞻（lookahead.tier_lookahead）比前一张高出不少于 [scheme] same_tier_near、
   并且卡片上写的数（选了以后，下一次三选一里至少出现一张方案里的必选、推荐的机会，lookahead.tier_ahead）不比前一张低时
   两张对调（Move）；两样方向相反时照顺位；必选照顺位；
@@ -580,18 +581,26 @@ def _scheme_percents(db: DB, evals: list[ChipEval], reroll: RerollEval | None, o
             evals[k].percent = p
 
 
+def _demoted(sc: Scorer, tier: str, chip, parts) -> Demotion | None:
+    """收入降档的结果（Demotion）：标了推荐、可选（tier 在 DEMOTE_TO 里）的筹码，只按剩下几次兑现折算的那一层扣掉的
+    比例（parts.income_cut 的 left_cut：星光、星币按之后预计还有的轮次奖励次数、轮数折算，扣分 ÷ 筹码的正分，不含成长分，
+    和折算同一个基数）不小于 rules.toml [scheme] income_demote 时按低一档（推荐当可选、可选当未标记）。满 3 星后非经济型
+    角色收入再减半、晚拿的银行卡再减半，这两层照旧算进总分，但不算进这个比例：满 3 星不等于收入快用不上（第 7 轮刚满
+    3 星时还有好几次兑现）。轮次未知时没有剩余兑现那一层，不降档。比较按 tie_key。"""
+    if tier not in DEMOTE_TO:
+        return None
+    found = income_cut(sc, chip, parts, sc.st.round, frozenset(sc.known_owned))
+    if found is None or tie_key(found.left_cut) < tie_key(sc.db.rules["scheme"]["income_demote"]):
+        return None
+    return Demotion(DEMOTE_TO[tier], found.left_cut, found.brief, found.part.reason)
+
+
 def demotion(db: DB, scorer: Scorer, e: ChipEval, place: Place) -> Demotion | None:
-    """收入降档：标了推荐、可选的候选，只按剩下几次兑现折算的那一层扣掉的比例（parts.income_cut 的 left_cut：星光、星币按
-    之后预计还有的轮次奖励次数、轮数折算，扣分 ÷ 筹码的正分，不含成长分，和折算同一个基数）不小于 rules.toml [scheme] income_demote 时按低一档
-    排（推荐当可选、可选当未标记）。满 3 星后非经济型角色收入再减半、晚拿的银行卡再减半，这两层照旧算进总分，但不算进这个
-    比例：满 3 星不等于收入快用不上（第 7 轮刚满 3 星时还有好几次兑现）。轮次未知时没有剩余兑现那一层，不降档。
-    必选不扣收入折算，也不降档；不选不降。比较按 tie_key。"""
+    """收入降档：标了推荐、可选的候选（见 _demoted），按 e.parts 判断。必选不扣收入折算，也不降档；不选不降；资料库
+    未收录的没有收入折算。"""
     if e.unrecorded or place.kind != PLACE_MARKED or place.tier not in DEMOTE_TO:
         return None
-    found = income_cut(scorer, e.chip, e.parts, scorer.st.round, frozenset(scorer.known_owned))
-    if found is None or tie_key(found.left_cut) < tie_key(db.rules["scheme"]["income_demote"]):
-        return None
-    return Demotion(DEMOTE_TO[place.tier], found.left_cut, found.brief, found.part.reason)
+    return _demoted(scorer, place.tier, e.chip, e.parts)
 
 
 def effective(place: Place, demoted: Demotion | None) -> Place:
@@ -602,6 +611,28 @@ def effective(place: Place, demoted: Demotion | None) -> Place:
     if demoted.tier is None:
         return Place(PLACE_UNMARKED)
     return Place(PLACE_MARKED, demoted.tier, place.rank)
+
+
+def effective_level(sc: Scorer, name: str) -> int:
+    """按自己的方案时筹码在排先后、和刷新比时用的级数：收入降档的按低一档（推荐降成可选 2 级、可选降成未标记 1 级，
+    同 effective 和 place_level），其余同 level（没标的、被锁成不选的流派里没标的按 level 原来的规则；必选 4 级不降、
+    不选 0 级不变；资料库未收录的按未标记）。刷新后筹码池里没有现成的 ChipEval，这里按筹码名取同一回合、同一已有筹码
+    下的分项判断收入折算，条件和候选的 demotion 相同。按（筹码名, 已有筹码集合, 轮次）缓存（Memo.levels）：刷新估值对
+    筹码池里每张筹码都要查，同一张只算一次；没标推荐、可选的筹码不查分项。"""
+    owned = frozenset(sc.known_owned)
+    key = (name, owned, sc.st.round)
+    found = sc.memo.levels.get(key)
+    if found is not None:
+        return found
+    found = level(sc, name)
+    tier = sc.marks.get(name)
+    if tier in DEMOTE_TO and name in sc.db.chips:
+        parts = sc.parts(name, sc.known_owned, sc.st.round)
+        demoted = _demoted(sc, tier, sc.db.chips[name], parts)
+        if demoted is not None:
+            found = TIER_LEVEL[demoted.tier] if demoted.tier is not None else UNMARKED_LEVEL
+    sc.memo.levels[key] = found
+    return found
 
 
 def _beats(a: float, b: float, near: float) -> bool:

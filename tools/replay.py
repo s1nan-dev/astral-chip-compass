@@ -24,7 +24,8 @@
 对局外的画面交给 Session：开局前房间设置和「匹配成功」画面上的地图、难度用到这一局（③⑤ 的地图由此得知），
 结算画面结束这一局（打印「对局已结束」）。
 默认回放时逐张核对角色、地图、新一局判断、记账，以及传进推荐的角色、星数、轮次、地图、来源。
-真值取自 samples/labels.json；画面上本来就看不出、只能和标注不同的地方列在 KNOWN 里，写明原因。
+真值取自 samples/labels.json；画面上本来就看不出、只能和标注不同的地方列在 KNOWN 里，写明原因；样本拍摄以后游戏改了规则、
+程序按现在的规则自动记下的筹码（地图发放）列在 MAP_GRANTED 里。
 有核对不上的就以非零退出码结束。
 
 用法：.venv\\Scripts\\python tools\\replay.py                         默认回放并核对
@@ -115,6 +116,29 @@ KNOWN["20261002_214923_chipselect_task_tier2_banner_gone_after_reroll2_real.jpg"
               "紧接着就是 214927 的另一次三选一，中间没有关闭的画面：到 214927 概率行换了才结算这一次（看到的是补录提示，"
               "回放替用户补录银行卡-余额多），这张看完时还没记下")}
 KNOWN["20261002_213051_chipselect_team_task_tier1_real.jpg"] = {"advice.round": (3, REAL_ROUND)}
+
+# 地图发放、程序按画面自动记下的筹码：文件名 → （筹码, 原因）。看完这张图起应有的筹码里多这一个，排在当时已有的筹码后面
+# （Session 记下时接在末尾），之后补录、读面板得到的标注照旧不含它，核对时按这个位置补进去；看到选角界面时清掉。
+# 芬妮那一局右上角 214219 起显示「线索：1/5」：现在的游戏里异变图书馆收集到 1 条线索全员获得未解的形态，程序连读两次同一个
+# 不小于 1 的线索数就记下（Session.on_clues）。样本拍摄时的游戏还没有这个发放，标注里没有它。
+MAP_GRANTED = {
+    "20261002_214219_hud_round8_own_turn_real.jpg": (
+        "未解的形态", "右上角「线索：1/5」：按现在的游戏，收集到 1 条线索全员获得未解的形态；样本拍摄时还没有这个发放"),
+}
+
+
+def with_granted(chips, granted: list[tuple[str, frozenset]]):
+    """按标注推算的筹码（chips，列表或元组）补上地图发放、程序自动记下的那几个（granted：[(筹码, 记下时已有的筹码)]）：
+    插在开头连续的、记下时就已有的筹码后面，和 Session 里的先后一致。类型照原样（元组还是元组）。"""
+    out = list(chips)
+    for chip, before in granted:
+        if chip in out:
+            continue
+        at = 0
+        while at < len(out) and out[at] in before:
+            at += 1
+        out.insert(at, chip)
+    return type(chips)(out) if isinstance(chips, tuple) else out
 
 
 class AnyOf(tuple):
@@ -272,6 +296,7 @@ def check(records: list[dict], labels: dict) -> list[str]:
     """逐张核对，返回核对不上的说明。"""
     problems = []
     owned: list[str] = []  # 按标注推算的、看完这张图时应有的筹码
+    granted: list[tuple[str, frozenset]] = []  # 这一局地图发放、程序自动记下的（MAP_GRANTED）：(筹码, 记下时已有的筹码)
     in_game = False  # 这一段里已经看到过对局画面（Session 有对局状态）
     for i, rec in enumerate(records):
         name = rec["file"]
@@ -283,6 +308,7 @@ def check(records: list[dict], labels: dict) -> list[str]:
 
         if scene == "select_screen":
             owned = []
+            granted = []
             # 这一段里还没有过对局画面时（第一张就是选角界面，或前面只有匹配大厅），Session 没有对局状态，不用判为新的一局
             if "newgame" not in kinds and in_game:
                 problems.append(f"{name}：看到选角界面，应判为新的一局")
@@ -311,9 +337,15 @@ def check(records: list[dict], labels: dict) -> list[str]:
                     want[key] = label[key]
             if "owned" in label:
                 owned = list(label["owned"])
+        if name in MAP_GRANTED:
+            granted.append((MAP_GRANTED[name][0], frozenset(owned)))
         want["owned"] = owned
         for key, (value, _why) in known.items():
             want[key] = value
+        if granted:
+            for key in ("owned", "advice.owned"):
+                if key in want:
+                    want[key] = with_granted(want[key], granted)
 
         advice = rec["advice"]
         for key, value in want.items():
@@ -392,6 +424,8 @@ def main() -> int:
     for name, fields in KNOWN.items():
         for key, (value, why) in fields.items():
             print(f"  {name[9:]} {key} = {value!r}：{why}")
+    for name, (chip, why) in MAP_GRANTED.items():
+        print(f"  {name[9:]} 起已有筹码多 {chip}：{why}")
     if problems:
         print(f"\n核对不上 {len(problems)} 处：")
         for p in problems:

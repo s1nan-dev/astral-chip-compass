@@ -665,6 +665,13 @@ class Session:
         （WatchHints.contend）。"""
         return self._contend_on
 
+    @property
+    def contend_possible(self) -> bool:
+        """现在会不会出现选转变方向的竞争界面：会转变的筹码只在发放它的地图上有（异变图书馆的未解的形态，_clue_sources），
+        当前地图是别的地图时为 False，识别流程据此不往这个界面上认（WatchHints.contend_possible）。地图还没认出时按会算。"""
+        map_name = self.settings.map
+        return map_name is None or any(map_name in maps for _chip, maps, _targets in self._clue_sources())
+
     def on_contend(self) -> Event | None:
         """识别流程认出了异变图书馆选「未解的形态」转变方向的竞争界面（标题和三选一一样，四张牌，见
         vision.chip_select.is_contend_screen）：按当前局面给四个转变方向（data.transform_targets）的推荐，发 contend 事件。
@@ -672,7 +679,10 @@ class Session:
         - 三选一还显示着（上一帧还是三选一、要再看不到一帧才按关掉处理）时先不给：等三选一关掉的那一帧（悬浮窗先收起三选一，
           再显示这一块）。
         - 角色待识别时不算推荐，只发一次 advice 为 None 的 contend（悬浮窗请用户选角色）；选了角色以后悬浮窗调 recompute 重算。
-        不碰三选一：次数、推荐日志、选中记录、已有筹码都不动。推荐在调用方持着的锁里算（四张牌只算一次，局面变了才再算）。"""
+        不碰三选一：次数、推荐日志、选中记录、已有筹码都不动。推荐在调用方持着的锁里算（四张牌只算一次，局面变了才再算）。
+        当前地图不会出现这个界面（contend_possible）时按没看到它处理。"""
+        if not self.contend_possible:
+            return self.on_contend_gone()
         self._contend_gone = 0
         self._contend_on = True
         if self.select.visible:
@@ -860,7 +870,8 @@ class Session:
             "direct" if direct else source if source in CHIP_SOURCE_LABEL else None)
         if direct:
             self.game.direct.add(chip)
-        if self.game.unrecorded:
+        # 地图发放的筹码不经过三选一，手动补录和认到线索时都不能冲抵升星。
+        if self.game.unrecorded and not self.db.chips[chip].granted:
             self.game.unrecorded -= 1
         self._recorded()
         self.save()
@@ -895,7 +906,7 @@ class Session:
                 if name == self.db.rules["endless_cycle"]["chip"]:
                     self._endless_got(rnd, source)
                 elif endless:
-                    g._endless_chip = name
+                    g._endless_chip = name  # 循环往复暂时不在已有筹码里也照记，见 _select_closed
             self._recorded()
             if g._last_closed is not None and g._last_closed[0] == offer:
                 g._last_closed = (offer, name)  # 同一组候选又出现时，撤销的是补录的这个
@@ -2341,6 +2352,18 @@ class Session:
             extra["difficulty_name"] = info.name
         return extra
 
+    def _release_team_gain(self) -> None:
+        """概率行只能推测来源，队伍标志才能确定这次不抵升星。重复读到标志时只退还一次。"""
+        g, rec = self.game, self._current_rec()
+        if rec is None or "reserved" not in rec:
+            return
+        reserved = rec.pop("reserved")
+        if reserved is None:
+            g._selects_since_read = max(0, g._selects_since_read - 1)
+        elif g._gain is reserved or (g._gain is None and self.settings.star == reserved["to"]):
+            reserved["missing"] += 1
+            g._gain = reserved
+
     def _open_judged(self, seen, source: str) -> None:
         """这次三选一的来源（build_state 每次算局面时调用，source 是这一帧按概率行判断的）。
 
@@ -2370,10 +2393,16 @@ class Session:
         first = g._open_read
         if first is None:
             return
-        if first["names"] != names:
+        correcting = first.pop("correcting", False)
+        if correcting:
+            if g._endless_given == first["names"] and g._endless_open:
+                g._endless_given = names
+            first["names"] = names
+        elif first["names"] != names:
             g._open_read = None
             return
-        if (first["rerolls"] == 0 and rerolls is not None and rerolls > 0) or (in_table and not first["in_table"]):
+        if (correcting or (first["rerolls"] == 0 and rerolls is not None and rerolls > 0)
+                or (in_table and not first["in_table"])):
             old = g._open_source
             g._rerolls_seen, g.per_star_rerolls = first["before"]
             self.select._select_up = None
@@ -2601,11 +2630,14 @@ class Session:
     @property
     def endless_given(self) -> int:
         """循环往复给的额外那次三选一已经算进「已经有过的三选一」里的次数（State.endless_given，0 或 1；引擎推算剩余三选一
-        次数时扣掉，额外那次不占任务和筹码商店的份额）。认出了额外那次（GameState._endless_given）以后：正开着的这一次就是它
-        （GameState._endless_open，刷新换了候选也算），或那一次选中的筹码（GameState._endless_chip，漏记、补录的也算）还在已有
-        筹码里时为 1。那一组候选后来改判了来源被撤回、选中的筹码被移出已有筹码时为 0。"""
+        次数时扣掉，额外那次不占任务和筹码商店的份额）。循环往复不在已有筹码里时（撤销、面板改正、手动移出）为 0，
+        正开着的那一次也一样，和 endless_pending 一致。认出了额外那次（GameState._endless_given）以后：正开着的这一次就是
+        它（GameState._endless_open，刷新换了候选也算），或那一次选中的筹码（GameState._endless_chip，漏记、补录的也算）
+        还在已有筹码里时为 1。那一组候选后来改判了来源被撤回、选中的筹码被移出已有筹码时为 0。"""
         g = self.game
         if g._endless_given is None:
+            return 0
+        if self.db.rules["endless_cycle"]["chip"] not in self.settings.owned:
             return 0
         if g._endless_open:
             return 1
@@ -2624,18 +2656,22 @@ class Session:
 
     def _endless_judged(self, names: tuple, source: str, team: bool) -> None:
         """这次三选一是不是循环往复给的额外那次（_open_judged 第一次判来源、同一组候选改判来源时调用）。
-        到期以后（现在的轮次不小于 GameState._endless_due），判成任务来源、又不是全队同时三选一（标题上方「……正在选择强化
-        筹码…」的一定是全队的任务）的第一次三选一当作额外那次：额外那次三格全随机，selection.judge_source 一般判成任务；
-        它的等级是给的时候的星数，概率行和升星、筹码商店相同，最左格又正好是这个星数的固定稀有度时判成升星，认不出来，
-        由 endless_pending 的收尾兜住。判成升星、筹码商店的不当作它：额外那次在回合结束阶段才给（被击倒时这一回合不计），
-        到期那一轮里先来的升星、筹码商店不是它。当作了它的那一组候选后来改判成别的来源时撤回。认出时记下正开着的这一次就是它
-        （GameState._endless_open，Session.endless_given 按它算）。"""
+        循环往复不在已有筹码里时（撤销、面板改正、手动移出）不当它是额外那次（和 endless_pending 一致）：额外那次只有真拿着
+        循环往复才会来。到期以后（现在的轮次不小于 GameState._endless_due），判成任务来源、又不是全队同时三选一（标题上方
+        「……正在选择强化筹码…」的一定是全队的任务）的第一次三选一当作额外那次：额外那次三格全随机，
+        selection.judge_source 一般判成任务；它的等级是给的时候的星数，概率行和升星、筹码商店相同，最左格又正好是这个星数的
+        固定稀有度时判成升星，认不出来，由 endless_pending 的收尾兜住。判成升星、筹码商店的不当作它：额外那次在回合结束阶段
+        才给（被击倒时这一回合不计），到期那一轮里先来的升星、筹码商店不是它。当作了它的那一组候选后来改判成别的来源时撤回。
+        认出时记下正开着的这一次就是它（GameState._endless_open，Session.endless_given 按它算）。"""
         g = self.game
         if g._endless_due is None:
             return
         rnd = self.settings.round
         due = source == "task" and not team and rnd is not None and rnd >= g._endless_due
-        if g._endless_given is None and due:
+        # 认定时要拿着循环往复；撤回只看来源：认定以后循环往复暂时不在已有筹码里（面板、手动移出）不撤回，放回以后照旧算，
+        # 不在的这段时间由 endless_given、endless_pending 按已有筹码算成 0
+        owned = self.db.rules["endless_cycle"]["chip"] in self.settings.owned
+        if g._endless_given is None and due and owned:
             g._endless_given, g._endless_open, g._endless_chip = names, True, None
         elif g._endless_given == names and not due:
             g._endless_given, g._endless_open, g._endless_chip = None, False, None
@@ -2717,7 +2753,7 @@ class Session:
             rec = {"no": self.select._select_no, "before": before, "clean": clean, "gain": gain is not None or rose,
                    "gain_to": gain["to"] if gain is not None else before if rose else None, "banner": banner,
                    "shop": shop, "source": None, "by": None, "row_up": False, "seen": False, "settled": None,
-                   "shop_buy": buy}
+                   "shop_buy": buy, "reserved": gain}
             self.game._select_rec = rec
             self.game._source_books.append(rec)
             return
@@ -2765,7 +2801,9 @@ class Session:
             if picked == self.db.rules["endless_cycle"]["chip"]:
                 self._endless_got(self.settings.round, g._open_source)
             elif g._endless_open:
-                g._endless_chip = picked  # 循环往复给的额外那次里选的（Session.endless_given）
+                # 循环往复给的额外那次里选的（Session.endless_given）。这时循环往复不在已有筹码里也照记：放回以后照旧算这一次，
+                # 不在的这段时间 endless_given 按已有筹码算成 0
+                g._endless_chip = picked
             self._recorded()
             if g._last_closed is not None:
                 g._last_closed = (g._last_closed[0], picked)
@@ -3050,6 +3088,9 @@ class WatchHints:
     contend: bool = False
     # 要读画面右上角的线索数（Session.wants_clues）：识别流程在每一轮读数里多排一项 clues
     wants_clues: bool = False
+    # 现在会不会出现选转变方向的竞争界面（Session.contend_possible）：当前地图没有会转变的筹码时为 False，完整读三选一时不往
+    # 这个界面上认（vision.chip_select.read_chip_select 的 contend）
+    contend_possible: bool = True
 
     @classmethod
     def of(cls, session, seen=None) -> WatchHints:
@@ -3075,4 +3116,5 @@ class WatchHints:
             wants_table=session.wants_table,
             contend=getattr(session, "contend_visible", False) is True,
             wants_clues=getattr(session, "wants_clues", False) is True,
+            contend_possible=getattr(session, "contend_possible", True) is not False,
         )

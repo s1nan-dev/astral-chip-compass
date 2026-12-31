@@ -29,12 +29,12 @@ import numpy as np
 from PySide6.QtCore import Qt
 
 from advisor.data import load_db
-from advisor.session import Session, Settings
+from advisor.session import Event, Session, Settings
 from advisor.ui import screen
 from advisor.ui.overlay_parts import watcher as watcher_mod
 from advisor.ui.overlay_parts.watcher import Watcher
 from advisor.vision.pick_watch import PickWatch, PickWatcher
-from advisor.ui.overlay_parts.wording import RECOG_FRAME, RECOG_ITEM, recog_items_text
+from advisor.ui.overlay_parts.wording import FOLLOW_FRAMES, RECOG_FRAME, RECOG_ITEM, recog_items_text
 from tests.support import qtenv
 from tests.support.errors import capture_errors
 from tests.test_vision_robust import OFFER, FlowBase
@@ -213,6 +213,82 @@ class PaceTest(unittest.TestCase):
         到下一次按热键）。"""
         out = self.run_watcher(processor(True, [SELECT_ERROR], select_failed=True), manual=True, hotkey=True, waits=2)
         self.assertEqual(out.sleeps, [2000, None])
+
+
+class FollowAfterCloseTest(unittest.TestCase):
+    """手动模式跟随三选一：同一帧里旧的一组关掉（picked / missed_pick）而新的三选一已经显示着时接着跟；画面上没有
+    三选一时关闭事件照旧停下；自动模式不变。"""
+
+    def setUp(self):
+        qtenv.app()
+        self.errors = capture_errors(self)
+
+    @staticmethod
+    def scripted(frames):
+        """假的识别流程：第 i 帧按 frames 的 dict 设可见性（visible / hidden / contend）并返回 events，走完沿用最后一项。
+        processed 记一共识别了几帧。"""
+        processed = {"n": 0}
+
+        class Fake:
+            chip_select_visible = False
+
+            def __init__(self, *args):
+                self.errors, self.select_failed = [], False
+
+            def process(self, img, now, force=False):
+                spec = frames[min(processed["n"], len(frames) - 1)]
+                processed["n"] += 1
+                self.chip_select_visible = spec.get("visible", False)
+                self.select_hidden = spec.get("hidden", False)
+                self.contend_visible = spec.get("contend", False)
+                return list(spec.get("events", ()))
+
+        return Fake, processed
+
+    def run_watcher(self, fake, waits: int, manual: bool = True, hotkey: bool = True) -> list:
+        with mock.patch("advisor.vision.pipeline.FrameProcessor", fake):
+            watcher = PaceProbe(DB, Session(DB, Settings(hero="凛")), threading.Lock(), manual=manual, source=Source(),
+                                waits=waits)
+            if hotkey:
+                watcher.trigger()
+            watcher.start()
+            self.assertTrue(watcher.wait(10000))
+        return watcher.sleeps
+
+    def test_close_with_new_select_follows(self):
+        """同一帧旧的一组关掉（picked / missed_pick）、新的三选一已经显示着并给了推荐（visible，或隐藏着、竞争界面）：
+        接着跟 FOLLOW_FRAMES 帧。"""
+        close = [Event("picked"), Event("advice")]
+        missed = [Event("missed_pick"), Event("advice")]
+        cases = (
+            ("visible picked", {"visible": True, "events": close}, ACTIVE_MS),
+            ("visible missed_pick", {"visible": True, "events": missed}, ACTIVE_MS),
+            ("hidden picked", {"hidden": True, "events": close}, IDLE_MS),
+            ("contend picked", {"contend": True, "events": close}, IDLE_MS),
+        )
+        for name, spec, first_wait in cases:
+            with self.subTest(case=name):
+                frames = [spec] + [{"events": []}] * (FOLLOW_FRAMES + 1)
+                fake, processed = self.scripted(frames)
+                sleeps = self.run_watcher(fake, waits=1 + FOLLOW_FRAMES + 1)
+                self.assertEqual(sleeps, [first_wait] + [IDLE_MS] * FOLLOW_FRAMES + [None])
+                self.assertEqual(processed["n"], 1 + FOLLOW_FRAMES)
+
+    def test_close_without_select_stops(self):
+        """这一帧有关闭事件、画面上已经没有三选一了：照旧清零跟随，下一圈回到平时不截图。"""
+        frames = [{"visible": True, "events": []}, {"events": [Event("picked")]}]
+        fake, processed = self.scripted(frames)
+        sleeps = self.run_watcher(fake, waits=3)
+        self.assertEqual(sleeps, [ACTIVE_MS, IDLE_MS, None])
+        self.assertEqual(processed["n"], 2)
+
+    def test_auto_mode_unchanged(self):
+        """自动模式下关闭事件照旧清零跟随，照常一直按画面的节奏识别。"""
+        frames = [{"visible": True, "events": [Event("picked"), Event("advice")]}, {"visible": True, "events": []}]
+        fake, processed = self.scripted(frames)
+        sleeps = self.run_watcher(fake, waits=2, manual=False, hotkey=False)
+        self.assertEqual(sleeps, [ACTIVE_MS, ACTIVE_MS])
+        self.assertEqual(processed["n"], 2)
 
 
 class Hooked(PaceProbe):

@@ -97,6 +97,8 @@
   {"code": 94, "name": "魔法扫帚", "en": "Magic Broom"},
   {"code": 95, "name": "小白鸟", "en": "White Bird"},
   {"code": 96, "name": "仪礼剑", "en": "The Ceremonial Sword"},
-  {"code": 97, "name": "花型头饰", "en": "Floral Hair Ornament"}
+  {"code": 97, "name": "花型头饰", "en": "Floral Hair Ornament"},
+  {"code": 98, "name": "甜点旗帜", "en": "Dessert Banner"},
+  {"code": 99, "name": "剑盾挂坠", "en": "Sword and Shield Pendant"}
  ]
 }

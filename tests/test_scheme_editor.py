@@ -355,7 +355,7 @@ class LayoutTest(_DataCase):
         self.assertEqual({g: list(n) for g, n in lay.unmarked}, self.by_group)
         self.assertEqual(lay.other, ())
         # 地图专属不含只由别的筹码发放的（电击枪、原初意识由畸变组件发放，标不了档位）
-        self.assertEqual(dict(lay.totals), {"星光": 9, "治愈": 9, "标记": 8, "充能": 8, "通用": 24, "地图专属": 28})
+        self.assertEqual(dict(lay.totals), {"星光": 9, "治愈": 9, "标记": 8, "充能": 8, "通用": 24, "地图专属": 30})
         self.assert_each_once(lay)
 
     def test_blocks_follow_ranks(self):
@@ -366,7 +366,7 @@ class LayoutTest(_DataCase):
         unmarked = dict(lay.unmarked)
         self.assertNotIn("缓冲盾牌", unmarked["治愈"])
         self.assertNotIn("重生人偶", unmarked["地图专属"])
-        self.assertEqual(len(unmarked["地图专属"]), 27)
+        self.assertEqual(len(unmarked["地图专属"]), 29)
         self.assert_each_once(lay)
 
     def test_two_schools_lock_the_rest(self):
@@ -797,12 +797,12 @@ class BlocksAndGroupsTest(_EditorCase):
         content = self.content(ed)
         self.assertEqual(list(content), [BLOCK_UNMARKED])
         block = content[BLOCK_UNMARKED]
-        self.assertEqual(block.title, "未标记 · 86 个（按流派分组）")
+        self.assertEqual(block.title, "未标记 · 88 个（按流派分组）")
         self.assertEqual([g.key for g in block.groups], list(GROUPS))
         self.assertEqual([g.title for g in block.groups],
                          ["星光 · 未标记 9 个（共 9 个）", "治愈 · 未标记 9 个（共 9 个）", "标记 · 未标记 8 个（共 8 个）",
                           "充能 · 未标记 8 个（共 8 个）", "通用 · 未标记 24 个（共 24 个）",
-                          "地图专属 · 未标记 28 个（共 28 个）"])
+                          "地图专属 · 未标记 30 个（共 30 个）"])
         for g in GROUPS:
             self.assertEqual(self.rows(ed, BLOCK_UNMARKED, g), self.by_group[g], g)
         granted = {n for n, c in self.db.chips.items() if c.granted}
@@ -850,7 +850,7 @@ class BlocksAndGroupsTest(_EditorCase):
         self.assertEqual(ed.chip_list.row_spec("缓冲盾牌").tip, "")
         self.assertEqual(self.group_titles(ed, BLOCK_UNMARKED)["治愈"], "治愈 · 未标记 7 个（共 9 个）")
         self.assertEqual(self.group_titles(ed, BLOCK_UNMARKED)["标记"], "标记 · 未标记 7 个（共 8 个）")
-        self.assertEqual(content[BLOCK_UNMARKED].title, "未标记 · 81 个（按流派分组）")
+        self.assertEqual(content[BLOCK_UNMARKED].title, "未标记 · 83 个（按流派分组）")
         # 改档位：排到新的一块最后
         self.click(ed, "可口糖果", "core")
         self.assertEqual(self.rows(ed, "core"), ["重生人偶", "可口糖果"])
@@ -2185,7 +2185,7 @@ class ExtremeTest(_EditorCase):
         self.mine(ed, {n: "core" for n in self.markable})
         content = self.content(ed)
         self.assertEqual(list(content), ["core"])
-        self.assertEqual(content["core"].title, "必选 · 86 个（拖动调整顺位）")
+        self.assertEqual(content["core"].title, "必选 · 88 个（拖动调整顺位）")
         self.assertEqual(self.rows(ed, "core"), self.markable)
         self.assertFalse(ed.lock_label.isVisible())
         self.assertEqual(ed.hints_label.text().split("\n"), [
@@ -2214,7 +2214,7 @@ class ExtremeTest(_EditorCase):
         self.assertEqual(ed.targets.schools(), ())
         self.assertEqual([ed.chip_list.row_spec(n).school for n in ("额外电池", "重生人偶")], ["通用", "地图专属"])
         self.assertFalse(ed.lock_label.isVisible())
-        self.assertEqual(self.group_titles(ed, BLOCK_UNMARKED)["地图专属"], "地图专属 · 未标记 26 个（共 28 个）")
+        self.assertEqual(self.group_titles(ed, BLOCK_UNMARKED)["地图专属"], "地图专属 · 未标记 28 个（共 30 个）")
 
     def test_marks_then_all_removed(self):
         ed = self.editor()
@@ -2239,9 +2239,9 @@ class ScrollTest(_EditorCase):
         for name in ("缓冲盾牌", "可口糖果", "友情徽章", "维生素药丸"):  # 必选较多：列表下面有一行规则提示
             self.click(ed, name, "core")
         self.assertTrue(ed.hints_label.isVisible())
-        ed.chip_list.set_group_open("地图专属", True)  # 86 个全部展开
+        ed.chip_list.set_group_open("地图专属", True)  # 88 个全部展开
         settle()
-        self.assertEqual(len(self.visible_rows(ed)), 86)
+        self.assertEqual(len(self.visible_rows(ed)), 88)
         tall = self.positions(ed)
         tall_view = ed.chip_list.viewport().height()
         ed.fit_to_screen(QRect(0, 0, 1280, 600))

@@ -263,19 +263,30 @@ def read_panel(s, reading):
     if reading is None or not getattr(reading, "is_panel", False):
         s.game._last_panel_tab = None
         s.game._only_frames = 0  # 面板关了（或翻页动画那几帧）：读成只有一页的不再算连着
+        now = s._clock()
+        if s.game._last_panel is not None and s.game._last_panel_gone is None:
+            # 面板关了（或翻页动画那几帧）：记下从什么时候起看不到，下次看到面板时按看不到了多久定去重还算不算（见下）。
+            # 上次读数本身留着：「×」移出以后能不能撤销（Session._removal_mark）要看它，面板只是关了不算核对过
+            s.game._last_panel_gone = now
         base = s.game._resume_base
         if base is not None and base[3]:
             # 离开后的核对读过只有一页、第一页的面板，没下结论就看不到了：翻页动画那几帧也是这样（不算面板），看不到不足
             # RESUME_TURN_S 秒时留着，翻到别的页、翻回第一页照常接着核对；看不到这么久才算面板关了，到此为止。只看到过后面的页
             # 时一直留着，等看到第一页再判：同一局里第一页上的筹码不会变，晚一点看也不会误判
-            now = s._clock()
             if s.game._resume_gone is None:
                 s.game._resume_gone = now
             elif now - s.game._resume_gone >= RESUME_TURN_S:
                 s.game._resume_check, s.game._resume_base, s.game._resume_gone = False, None, None
         return tab_cleared
     gone, s.game._resume_gone = s.game._resume_gone, None  # 面板又看得到了（队友的页签、把握不够的也算开着）
-    if gone is not None and s._clock() - gone >= RESUME_TURN_S and s.game._resume_base is not None:
+    panel_gone, s.game._last_panel_gone = s.game._last_panel_gone, None
+    now = s._clock()
+    # 面板看不到 RESUME_TURN_S 秒以上才又看到：不是翻页动画，算面板关过又打开了，上次读数的去重不算（下面照面板改正）；
+    # 不足这么久的是翻页动画那几帧，去重照旧
+    # （记在 GameState._last_panel_reopened 里，等下面真按读数处理时才用掉：重开后头几帧是队友的页签、把握不够时也不丢）
+    if panel_gone is not None and now - panel_gone >= RESUME_TURN_S:
+        s.game._last_panel_reopened = True
+    if gone is not None and now - gone >= RESUME_TURN_S and s.game._resume_base is not None:
         # 看过第一页、没下结论以后面板看不到了这么久才又看到（这期间没有别的帧来结束核对，例如两帧隔得久）：不是翻页动画，
         # 算面板关过，核对到此为止，这一帧照常按面板写入。不足这么久的是翻页动画那几帧，接着核对
         s.game._resume_check, s.game._resume_base = False, None
@@ -352,9 +363,11 @@ def read_panel(s, reading):
     # 同一页的读数没变（面板开着的每一帧）不再处理，刚记下一个筹码、面板上还没换过来的那几帧也就不会把它去掉。翻到另一页时
     # 已有筹码常常不变，但那一页上的筹码要记为面板确认过的：键里带上第几页和这一页认出的筹码
     key = (tuple(new), unknown, page, tuple(owned))
-    if key == g._last_panel and not first:
+    # 面板开着时在助手里用「×」移出、手改了已有筹码：同一次面板展示里读数没变，不照面板改回去，以玩家的操作为准；面板关过
+    # 又打开（_last_panel_reopened）才照面板再核对一次
+    if key == g._last_panel and not first and not g._last_panel_reopened:
         return None
-    g._last_panel = key
+    g._last_panel, g._last_panel_reopened = key, False
     for wrong, right in fixes:
         g._pick_offers[right] = g._pick_offers.pop(wrong)
     # 面板上看到的都算确认过（来源记为面板，同一组候选又出现时也不撤销）

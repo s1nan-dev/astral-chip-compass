@@ -140,6 +140,10 @@ class Scorer(Context):
         """按自己的方案时筹码的级数（scheme_rank.level）。"""
         return scheme_rank.level(self, name)
 
+    def effective_level(self, name: str) -> int:
+        """按自己的方案时筹码在排先后、刷新比较里用的级数（scheme_rank.effective_level，收入降档的按低一档）。"""
+        return scheme_rank.effective_level(self, name)
+
     def loss(self, e: ChipEval, place: Place, now: tuple[int, int] | None = None) -> Loss | None:
         """自己的方案里选了这张候选之后拿不到的必选、推荐（scheme_rank.loss）。"""
         return scheme_rank.loss(self, e, place, now)

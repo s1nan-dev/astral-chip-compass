@@ -23,6 +23,36 @@ LOWEND_FACTOR = 2  # [watch] lowend_factor 没写时的默认值（低配模式�
 clock = time.monotonic  # 数「识别出错的每一项多久没再出」用（测试换成假时钟）
 
 
+class _OldFrame(Exception):
+    """画面来自已经换下的客户端。"""
+
+
+class _FrameLock:
+    """同一次识别可多次进出会话锁。每次重新交读数时都要核对画面所属的客户端。"""
+
+    def __init__(self, watcher, epoch):
+        self.watcher, self.epoch = watcher, epoch
+        # 锁外算推荐后的收尾必须拿回原锁，是否采纳结果由会话的版本校验决定。
+        self.acquire, self.release = watcher.lock.acquire, watcher.lock.release
+
+    def __enter__(self):
+        self.acquire()
+        if self.epoch != self.watcher.client_epoch:
+            self.release()
+            raise _OldFrame
+
+    def __exit__(self, *_):
+        self.release()
+
+
+class _FrameEvents(list):
+    """已经排进界面队列的事件也要核对来源。"""
+
+    def __init__(self, events, epoch):
+        super().__init__(events)
+        self.client_epoch = epoch
+
+
 class Watcher(QThread):
     """后台线程：取帧 → 识别 → 交给 Session 记录。
 
@@ -106,6 +136,7 @@ class Watcher(QThread):
         # 换了端（set_platform）：取帧对象、快速盯绿框的取帧对象要在下一圈开始前按新的端重建。取帧对象只能在这个线程里建、用、关，
         # 所以别的线程只设这个标志，关和重建都由这个线程做
         self._switch = False
+        self.client_epoch = 0
         self._lowend = False  # 低配模式开着（set_lowend 在 _plock 里设，这个线程每一帧开始前在 _plock 里读）
         self._paused: set[str] = set()
         self._paused_at: float | None = None  # 这一次暂停从什么时候开始（time.monotonic）
@@ -153,6 +184,15 @@ class Watcher(QThread):
             self._switch = True
         self._wake.set()
 
+    def change_client(self) -> None:
+        """在会话锁内作废旧帧。单端之间切换时 platform 都是 None，也要换源。"""
+        with self._plock:
+            self.client_epoch += 1
+            self._switch = True
+            self._requested = False
+        self.last_frame = self.unread_shot = self.pick_shot = self.covered_shot = self.finish_shot = None
+        self._wake.set()
+
     def trigger(self) -> None:
         """立即截图识别一次。哪个线程调用都可以。"""
         with self._plock:
@@ -171,11 +211,11 @@ class Watcher(QThread):
             retry, self._retry = self._retry, False
         return retry
 
-    def _take_switch(self) -> bool:
-        """取走换端的请求（返回有没有）。"""
+    def _take_switch(self) -> tuple[bool, int]:
+        """同时取换源请求和客户端序号，避免把换源前的画面标成新客户端。"""
         with self._plock:
             switch, self._switch = self._switch, False
-        return switch
+            return switch, self.client_epoch
 
     def _due(self, keys) -> list[str]:
         """这几项里这一次该显示的（照先后）：从来没显示过，或者距离这一项上一次出错已满 RECOG_REPEAT_S（同一项这次
@@ -593,10 +633,16 @@ class Watcher(QThread):
         self._ensure_source()  # 线程一开始就建好取帧对象，界面马上知道实际的截取方式
         self._pick = self._start_pick_watch()  # 快速盯绿框的线程（三选一显示着时才查）
 
+        epoch = 0
         while not self.isInterruptionRequested():
-            if self._take_switch():
-                # 换了端：这一圈开头关掉旧的取帧对象、按新的端重建（正在识别的那一帧已经做完）。识别流程不重建，只换它查
-                # 独占全屏时用的端、接上新的快速盯绿框的线程
+            switch, current = self._take_switch()
+            if current != epoch:
+                if processor is not None and self.select_board is not None:
+                    self.select_board.note(processor, False, 0.0)
+                epoch, processor = current, None
+                following = retries = 0
+                pending = False
+            if switch:
                 self._switch_source(processor)
             requested = self._take_request()
             if self.paused:
@@ -631,7 +677,7 @@ class Watcher(QThread):
                 board = self.select_board
                 if processor is not None and board is not None:
                     board.note(processor, False, 0.0)  # 换下来的那一份不再算显示着三选一（另一路不用等记号过期）
-                processor = FrameProcessor(self.db, self.session, self.lock)
+                processor = FrameProcessor(self.db, self.session, _FrameLock(self, epoch))
                 # 跟哪个端建好以后再设（换端时也只改这一项，见 _switch_source）：不按位置挤进构造参数，构造参数以后增减
                 # 也不会错位。两路共用的牌子（SelectBoard）同样建好以后再设
                 processor.platform = self.platform
@@ -694,6 +740,10 @@ class Watcher(QThread):
                 self._note_state(source)
                 self.status.emit(lang.t(e.notice))
                 following = retries = 0
+                if requested:
+                    # 按热键要求的那一帧取不到画面也得告诉界面这一帧完了：「正在识别…」才收得起来，双开时另一路也马上
+                    # 接着识别，不用等 PENDING_WAIT_S 超时
+                    self.capture_done.emit()
                 self._sleep(2000)
                 continue
             except Exception:  # 取帧或系统调用出错（WindowGone 以外的 RuntimeError 也在内）：记下来，稍后重试，不让后台线程退出
@@ -709,6 +759,8 @@ class Watcher(QThread):
             retries = 0
             self._note_state(source)
             stats_at = self._log_stats(source, stats_at)
+            if epoch != self.client_epoch:
+                continue
             self.last_frame = img
             if self.isInterruptionRequested():
                 break  # 取帧的时候要退出了：这一帧不再识别（一次识别要零点几秒，慢电脑上更久），早点停下
@@ -716,6 +768,8 @@ class Watcher(QThread):
             try:
                 # 按热键要求的这一帧：不沿用「画面没变、上次认定不是三选一」的结论，一律重新识别
                 events = processor.process(img, frame_at, force=requested)
+            except _OldFrame:
+                continue
             except Exception:  # 识别出错不应该让悬浮窗退出
                 perfstats.record("frame", (time.monotonic() - frame_at) * 1000.0)  # 出错的那一帧也记，耗时统计不漏掉出错的帧
                 log_error("识别出错（拾星助手仍在运行）", traceback.format_exc(), append=True)
@@ -727,13 +781,15 @@ class Watcher(QThread):
                 continue
             perfstats.record("frame", (time.monotonic() - frame_at) * 1000.0)
             # 只认真的 True：测试里的 MagicMock 这类不算，不然一直不等
+            if epoch != self.client_epoch:
+                continue
             pending = getattr(processor, "pending", False) is True
             for name in ("unread_shot", "pick_shot", "covered_shot", "finish_shot"):
                 shot = getattr(processor, name, None)
                 if isinstance(shot, tuple):  # 只认元组：识别流程刚重建、还没有时为 None，测试里的假对象也不算
                     setattr(self, name, shot)
             if events:
-                self.events.emit(events)
+                self.events.emit(_FrameEvents(events, epoch))
             # 这一帧认三选一出错（FrameProcessor.select_failed）：不知道是不是三选一（chip_select_visible 还是上一帧的）。下面
             # 接着跟随、定取帧的节奏都按没显示算；按热键要求的这一帧也不报「不是三选一」，只报「识别出错」。只认真的 True
             unknown = getattr(processor, "select_failed", False) is True
@@ -753,9 +809,14 @@ class Watcher(QThread):
             if requested:
                 # 仍是同一个三选一界面时 Session 不发事件，界面靠这个信号收起「正在识别…」
                 self.capture_done.emit()
-            if not (self.manual and follow) or kinds & CLOSED:
+            # 同一帧里旧的一组关掉（picked / missed_pick）、新的三选一已经显示着时接着跟：跟随是为了把正显示着的这一组
+            # 选了什么记下来，旧组的关闭事件只说明旧组结束了；画面上确实没有三选一时关闭事件才清零跟随
+            showing = visible or hidden or contend
+            if not (self.manual and follow):
                 following = 0
-            elif visible or hidden or contend:
+            elif kinds & CLOSED and not showing:
+                following = 0
+            elif showing:
                 following = FOLLOW_FRAMES
             elif following:
                 following -= 1

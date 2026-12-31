@@ -127,6 +127,7 @@ class Reporting:
             if settings.report_enabled is on and (not on or (prefs.valid_install(settings.report_install)
                                                              and prefs.valid_secret(settings.report_secret))):
                 return False
+            previous = settings.report_install
             settings.report_enabled = on
             if on:
                 settings.report_install = game_report.new_install()
@@ -137,12 +138,12 @@ class Reporting:
             self.session.report_enabled = on
             self.session.save()
         if not on:
-            self.run_background(self._clear)
+            self.run_background(lambda: self._clear(previous))
         return True
 
-    def _clear(self) -> None:
+    def _clear(self, previous: str = "") -> None:
         try:
-            game_report.clear()
+            game_report.clear(previous, current=self.install)
         except Exception:  # noqa: BLE001  删不掉只记错误记录，开关照旧是关着的
             log_error(REPORT_CLEAR_ERROR, traceback.format_exc(), append=True)
 
@@ -250,6 +251,6 @@ class Reporting:
                 game_report.backfill(install=install, secret=secret, since=since, enabled=self._still(install))
             url = game_report.target(self.frozen())
             if url is not None:
-                game_report.send_pending(url, enabled=self._still(install))
+                game_report.send_pending(url, install=install, enabled=self._still(install))
         except Exception:  # noqa: BLE001  联网、读日志出错都不在悬浮窗上提示
             log_error(REPORT_SEND_ERROR, traceback.format_exc(), append=True)

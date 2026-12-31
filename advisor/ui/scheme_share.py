@@ -266,6 +266,7 @@ PROBLEM_TEXT = {
     "bad_code": "字符串不完整或被改动（校验不符），无法导入；请粘贴完整的一串",
     "bad_text": "方案文字格式不正确，无法导入；请粘贴完整的一段",
     "newer_version": "这一套来自更新版本的拾星助手，当前版本无法导入",
+    "truncated": "粘贴内容太长，这一套被截断了，无法导入；请分次粘贴",
     "codes_unavailable": "筹码编号表读取失败，无法导入短字符串；请改为粘贴方案文字",
     "unknown_hero_id": "角色编号 {hero_id} 资料库未收录，已跳过",
     "unknown_hero": "角色「{hero}」资料库未收录，已跳过",
@@ -284,6 +285,10 @@ IMPORT = "导入 {n} 套为我的方案"
 CLEAR = "清空"
 IMPORT_NOTE = "导入后新建为我的方案，不覆盖已有的；同名时名称后加「（2）」"
 IMPORTED = "已导入筹码方案「{name}」（{hero}）"
+# 方案没能存进方案文件（scheme_share.SchemeStore.saved 为假，例如磁盘已满）：不清空粘贴框，在识别结果区用警告色写明，
+# 并给「重试保存」按钮（只再存一次，不重复新建方案）；写进去了照常换成已导入的那几行
+IMPORT_SAVE_FAILED = "这 {n} 套方案未能保存到方案文件（磁盘可能已满或文件被占用），只在关闭程序前有效；请点击「重试保存」。"
+RETRY_SAVE = "重试保存"
 # 导入以后每一套「已导入……」那一行右边的按钮：设为它所属角色使用的方案（导入时不自动换用）。点了以后按钮换成结果：
 # 所属角色正是悬浮窗当前的角色时悬浮窗当场换用（USED_NOW）；别的角色只记下，下次玩这个角色时用它（USED_LATER）；
 # 这套方案已经在别处删掉了时写 USE_GONE
@@ -1371,6 +1376,7 @@ class SchemeShareWindow(SkinnedWindow, chrome.EdgeResize, chrome.HideNotice, QWi
         self._copy_failed = False  # 上一次复制没写进剪贴板（COPY_FAILED；预览的内容变了以后收起，同「已复制」）
         self._result = S.ParseResult()
         self._done: list[_Imported] = []  # 刚导入的几套（「已导入筹码方案……」和「使用这套方案」），粘贴新内容后不再显示
+        self._unsaved = False  # 刚导入的几套没能存进方案文件：粘贴框留着，识别结果区写警告和「重试保存」
         self._done_widgets: list[tuple[QPushButton, QLabel]] = []  # 那几行右边的按钮和换成的结果（和 _done 一一对应）
         self._use_button: Callable[[], QWidget] = lambda: _button(USE)  # 照排法造「使用这套方案」（_make_import 换掉）
         self.result_lines: list[tuple[str, str]] = []  # 识别结果区现在显示的各行（色调, 文字）
@@ -1551,9 +1557,10 @@ class SchemeShareWindow(SkinnedWindow, chrome.EdgeResize, chrome.HideNotice, QWi
             self.paste.setObjectName(name)
         self.paste.textChanged.connect(self._paste_changed)
 
-    def _make_results(self, fit: bool, prefer: bool) -> None:
+    def _make_results(self, fit: bool, prefer: bool, kit: _Kit) -> None:
         """识别结果区：fit 时按内容定高（游戏内风格的排法），prefer 时按首选高度排开。识别结果写在一个富文本标签里；导入以后
-        换成一套一行（done_box：「已导入……」和右边的「使用这套方案」，_fill_done 建），行多了在区里上下滚动。"""
+        换成一套一行（done_box：「已导入……」和右边的「使用这套方案」，_fill_done 建），行多了在区里上下滚动。存不进方案文件时
+        上面多一块警告和「重试保存」（save_box，见 _render_results）。"""
         self.results_area = _FitArea(self._fit_results) if fit else QScrollArea()
         if prefer:
             self.results_area.prefer_content = True
@@ -1571,6 +1578,19 @@ class SchemeShareWindow(SkinnedWindow, chrome.EdgeResize, chrome.HideNotice, QWi
         self.results.setWordWrap(True)
         self.results.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         results_box.addWidget(self.results)
+        self.save_box = QWidget()
+        self.save_box.setObjectName("importSaveBox")
+        save_row = QVBoxLayout(self.save_box)
+        save_row.setContentsMargins(0, 0, 0, 0)
+        save_row.setSpacing(6)
+        self.save_warn = kit.warn("")
+        self.retry_save_btn = kit.action_button(RETRY_SAVE)
+        self.retry_save_btn.setCursor(Qt.PointingHandCursor)
+        self.retry_save_btn.clicked.connect(self.retry_save)
+        save_row.addWidget(self.save_warn)
+        save_row.addWidget(self.retry_save_btn, 0, Qt.AlignLeft)
+        self.save_box.hide()
+        results_box.addWidget(self.save_box)
         self.done_box = QWidget()
         self.done_box.setObjectName("doneBox")
         self.done_rows = QVBoxLayout(self.done_box)
@@ -1755,7 +1775,7 @@ class SchemeShareWindow(SkinnedWindow, chrome.EdgeResize, chrome.HideNotice, QWi
         imp.box.addWidget(self.fetch_note)
         self._make_paste(kit.paste_name)
         imp.box.addWidget(self.paste)
-        self._make_results(fit, prefer)
+        self._make_results(fit, prefer, kit)
         imp.box.addWidget(self.results_area, kit.results_stretch)
         row = QHBoxLayout()
         row.setSpacing(kit.buttons_spacing)
@@ -2324,10 +2344,14 @@ class SchemeShareWindow(SkinnedWindow, chrome.EdgeResize, chrome.HideNotice, QWi
         self._parse_timer.start()
 
     def recognize(self) -> S.ParseResult:
-        """马上识别粘贴框里的内容并显示结果（平时由粘贴框的内容变化触发，稍等 PARSE_DELAY_MS 后调用）。"""
+        """马上识别粘贴框里的内容并显示结果（平时由粘贴框的内容变化触发，稍等 PARSE_DELAY_MS 后调用）。刚导入的几套还没存进
+        方案文件（_unsaved）时，警告、「重试保存」和那几行一直留着，导入按钮也不能点，直到存进去或点「清空」：这几套已经在
+        内存里新建了，改了粘贴框再导入一次会多出一份同样的方案。"""
         self._parse_timer.stop()
         text = self.paste.toPlainText()
-        if text.strip():
+        if self._unsaved:
+            self._result = S.ParseResult()
+        elif text.strip():
             self._done = []
             self._result = S.parse_share(text, self.catalog)
         else:
@@ -2337,16 +2361,21 @@ class SchemeShareWindow(SkinnedWindow, chrome.EdgeResize, chrome.HideNotice, QWi
 
     def _render_results(self) -> None:
         """识别结果区：粘贴框里有内容时写识别结果（一个富文本标签）；空着、刚导入过时一套一行写导入了哪几套，每行右边
-        「使用这套方案」（done_box）。"""
+        「使用这套方案」（done_box）。刚导入的几套没能存进方案文件（_unsaved）时也写这几行，上面用警告色写没存进文件，
+        另有「重试保存」。"""
+        unsaved = self._unsaved
         done = not self.paste.toPlainText().strip()
-        if done:
+        list_done = done or unsaved
+        if list_done:
             lines = [("ok", item.line()) for item in self._done]
         else:
             lines = result_lines(self._result, self.db)
         self.result_lines = lines
-        self.results.setText("" if done else result_html(lines))
-        self.results.setVisible(not done)
-        self._fill_done(self._done if done else [])
+        self.results.setText("" if list_done else result_html(lines))
+        self.results.setVisible(not list_done)
+        self._fill_done(self._done if list_done else [])
+        self.save_warn.setText(IMPORT_SAVE_FAILED.format(n=len(self._done)) if unsaved else "")
+        self.save_box.setVisible(unsaved)
         self.clear_btn.setEnabled(bool(self.paste.toPlainText() or self._done))
         self._update_import_button()
         self._fit_results()
@@ -2428,6 +2457,9 @@ class SchemeShareWindow(SkinnedWindow, chrome.EdgeResize, chrome.HideNotice, QWi
         if width < 50:
             width = max(self.import_box.width() - 60, 300)
         lines = 0 if self.results.isHidden() else self.results.heightForWidth(width)
+        if not self.save_box.isHidden():
+            warn_h = self.save_warn.heightForWidth(width)
+            lines += (warn_h if warn_h >= 0 else self.save_warn.sizeHint().height()) + 6 + self.retry_save_btn.sizeHint().height()
         if not self.done_box.isHidden():
             box = self.done_rows
             lines += box.totalHeightForWidth(width) if box.hasHeightForWidth() else self.done_box.sizeHint().height()
@@ -2440,14 +2472,18 @@ class SchemeShareWindow(SkinnedWindow, chrome.EdgeResize, chrome.HideNotice, QWi
     def _update_import_button(self) -> None:
         n = len(self._result.schemes)
         self.import_btn.setText(IMPORT.format(n=n))
-        self.import_btn.setEnabled(n > 0 and not self.store.read_only)
+        self.import_btn.setEnabled(n > 0 and not self.store.read_only and not self._unsaved)
 
     def import_schemes(self) -> list[S.Scheme]:
         """把识别出的、能导入的方案都新建为我的方案（不覆盖已有的，同名时名称后加「（2）」）。导入后清空粘贴框，
         一套一行写明导入了哪几套（每行右边「使用这套方案」；导入不自动换用），刷新方案列表，发出 schemes_imported。
-        方案文件只读、没有能导入的方案时什么都不做。返回新建的方案。"""
+        方案没能存进方案文件（SchemeStore.saved 为假）时不清空粘贴框，在识别结果区用警告色写明，并给「重试保存」
+        （retry_save）；这几套在内存里照旧新建了，所以照发 schemes_imported。方案文件只读、没有能导入的方案、
+        上一次导入还没存进方案文件（_unsaved）时什么都不做。返回新建的方案。"""
         if self._parse_timer.isActive():
             self.recognize()
+        if self._unsaved:
+            return []
         schemes = self._result.schemes
         if not schemes or self.store.read_only:
             return []
@@ -2458,17 +2494,37 @@ class SchemeShareWindow(SkinnedWindow, chrome.EdgeResize, chrome.HideNotice, QWi
             self.refresh()
             return []
         self._done = [_Imported(s.id, s.hero, s.name, shown_hero=names.hero_in(self.db, s.hero)) for s in added]
+        if not self.store.saved:
+            self._unsaved = True
+            self._render_results()
+            self.refresh()
+        else:
+            self._unsaved = False
+            self._finish_import()
+        self.schemes_imported.emit(list(dict.fromkeys(s.hero for s in added)))
+        return added
+
+    def retry_save(self) -> bool:
+        """「重试保存」：把现在的内容再存一次方案文件（不重新新建方案）。存进去了就照常清空粘贴框、显示已导入的那几行；
+        还是写不进时留在没保存的状态，返回 False。"""
+        if not self._unsaved or not self.store.save():
+            return False
+        self._unsaved = False
+        self._finish_import()
+        return True
+
+    def _finish_import(self) -> None:
+        """导入的新方案已经写进方案文件（或刚保存好）：清空粘贴框，换成已导入的那几行。"""
         self.paste.blockSignals(True)
         self.paste.clear()
         self.paste.blockSignals(False)
         self._result = S.ParseResult()
         self._render_results()
         self.refresh()
-        self.schemes_imported.emit(list(dict.fromkeys(s.hero for s in added)))
-        return added
 
     def clear_paste(self) -> None:
         """「清空」：清空粘贴框和识别结果（含刚导入的那几行）。"""
+        self._unsaved = False
         self._done = []
         self.paste.blockSignals(True)
         self.paste.clear()
@@ -2822,7 +2878,7 @@ class SchemeShareWindow(SkinnedWindow, chrome.EdgeResize, chrome.HideNotice, QWi
         更新、退出）和「发到作业站」下面的提示行不交出：重开的窗口不接着做，「已登录」那一行显示时按本机重读。"""
         s = super().state()
         s.update(paste=self.paste.toPlainText(), checked=sorted(self._checked), filter=self._filter, format=self.format(),
-                 done=[dataclasses.asdict(item) for item in self._done],
+                 done=[dataclasses.asdict(item) for item in self._done], save_failed=self._unsaved,
                  tab=next((name for name, tab in getattr(self, "tabs", {}).items() if tab.isChecked()), None),
                  hub_ref=self.ref_edit.text(), hub_note=None if self._fetch is not None else self.fetch_note.state())
         return s
@@ -2853,7 +2909,12 @@ class SchemeShareWindow(SkinnedWindow, chrome.EdgeResize, chrome.HideNotice, QWi
         if (hub.ENABLED and isinstance(note, (tuple, list)) and len(note) == 2 and note[0] in ("ok", "warn")
                 and isinstance(note[1], str)):
             self._note(*note)
-        self.recognize()
+        if state.get("save_failed") and self._done:
+            self._unsaved = True
+            self._result = S.ParseResult()
+            self._render_results()
+        else:
+            self.recognize()
         tabs = getattr(self, "tabs", {})
         tab = state.get("tab")
         if tab is None and (self.paste.toPlainText().strip() or self._done):

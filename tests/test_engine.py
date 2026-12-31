@@ -1291,14 +1291,14 @@ class SourceRuleTest(Base):
                          ({"医疗箱-完备治疗", "医疗箱-紧急治疗", "大碗炖肉"}, healers))
         self.assertEqual({k: (sources[k].chips, sources[k].heroes) for k in ("轨道炮", "补牌", "出牌数")}, {
             "轨道炮": ({"探天卫星"}, frozenset()), "补牌": ({"探天卫星", "魔法秘典"}, frozenset()),
-            "出牌数": ({"大背包", "忍术飞镖", "古老法杖", "可口糖果", "电流核心"}, frozenset())})
+            "出牌数": ({"大背包", "忍术飞镖", "古老法杖", "甜点旗帜", "可口糖果", "电流核心"}, frozenset())})
         self.assertLessEqual(sources["持续治愈"].chips, set(self.db.rules["heal_knife"]["layers"]))
         # 只给个别角色的专属规则用的几项：出牌前就施加标记的（凛、邦妮的技能也算）、每回合多获得卡牌的、星光流派的全部筹码、
         # 治愈来源（[heal_knife] layers 的 7 张，加上会为队友恢复生命、施加治愈的角色；「治愈筹码」只列这 7 张）
         layers = set(self.db.rules["heal_knife"]["layers"])
         self.assertEqual({k: (sources[k].chips, sources[k].heroes) for k in ("预先标记", "多拿牌", "治愈来源", "治愈筹码")}, {
             "预先标记": ({"标靶", "手持风扇-小", "手持风扇-大"}, {"凛", "邦妮"}),
-            "多拿牌": ({"探天卫星", "智能手表", "手持风扇-大", "无限之蛇"}, frozenset()),
+            "多拿牌": ({"探天卫星", "智能手表", "手持风扇-大", "无限之蛇", "甜点旗帜"}, frozenset()),
             "治愈来源": (layers, healers), "治愈筹码": (layers, frozenset())})
         starlight = {c.name for c in self.db.chips.values() if c.school == "星光" and not c.granted}
         self.assertEqual((sources["星光筹码"].chips, sources["星光筹码"].heroes), (starlight, frozenset()))
@@ -1739,6 +1739,13 @@ class EndlessPendingPicksTest(Base):
         self.assertEqual(next_sources(sc, m), endless_sources(sc))
         self.assertEqual(split_picks(sc, sc.lookahead_times()), (0, 1, 0.0))
         self.assertNotEqual(next_sources(self.scorer(star=3, round=11), m), endless_sources(sc))
+
+    def test_last_round_endless_rerolls_match_manual(self):
+        from advisor.engine.reroll import reroll_split
+        sc = self.scorer(star=1, round=14, progress=15, endless_pending=True, endless_due=14, rerolls=3)
+        self.assertEqual((sc.picks.rounds_left, sc.picks.total, reroll_split(sc)), (1, 2, (3, 0)))
+        manual = (ROOT / "docs" / "使用说明.md").read_text(encoding="utf-8")
+        self.assertIn("循环往复那一次还能在本局给时，再加 1 次", manual)
 
     def test_capped_keeps_endless_pick(self):
         """被剩余轮次封顶时，封顶多加的那 1 次是留给循环往复那一次的（context.levelups_ahead），升星只占剩余的轮数。
@@ -4634,6 +4641,7 @@ class FennyLiveReviewTest(PlayerBase):
         ("运动手环", "目标被减速时加攻（只在技能回合）"): {"璐璐"},
         ("大背包", "出牌数加成（平时出牌数用不完）"): {"姬梦朝"},
         ("古老法杖", "出牌数和射程加成（平时用不完）"): {"姬梦朝"},
+        ("甜点旗帜", "出牌数加成（平时用不完）"): {"姬梦朝"},
         ("忍术飞镖", "出牌数加成（平时用不完）"): {"姬梦朝"},
         ("可口糖果", "出牌后获得治愈（出牌数加成用不上）"): {"姬梦朝"},
         ("电流核心", "使用技能后出牌数加成（平时用不完）"): {"姬梦朝"},

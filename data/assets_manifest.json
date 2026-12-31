@@ -1,11 +1,11 @@
 {
  "version": 1,
- "generated": "2026-12-09",
+ "generated": "2026-12-31",
  "source": "https://wiki.biligame.com/starengine/",
  "api": "https://wiki.biligame.com/starengine/api.php",
  "note": "识别用图片：程序首次运行时下载到 assets/<dir>/<file>，一般取自 source（mirror 项除外，见下）。带 crop 字段的项下载的是对应的卡面原画（title、url、size、sha1 是卡面的），在本机按 crop 的裁法（照游戏内核对）裁出角色照，卡面不留。bundled 项随发行版附带，不下载。mirror 项是 WIKI 上没有、或和游戏里不一样的图片，从备用地址下载（url 里带内容的 SHA-1）；不用官方备用地址的复刻版本改照 fallback 下（字段同普通的项），没有 fallback 的不下。其余每项带 backup：WIKI 下不了（被站点防护拦下）时改从备用地址下载的那份最终图片，url、size、sha1 是开发目录里的 assets/<dir>/<file>（普通的项就是 WIKI 上那张，大小、校验值和这一项的一样；带 crop 的项是裁好的角色照，不用再裁）。",
- "counts": {"heroes": 163, "profiles": 143, "chips": 86, "achieve": 14},
- "download_bytes": 25019509,
+ "counts": {"heroes": 163, "profiles": 143, "chips": 88, "achieve": 14},
+ "download_bytes": 25086718,
  "items": [
   {
    "dir": "achieve",
@@ -1201,6 +1201,32 @@
     "url": "https://dl.astral-chip-compass.com/assets/chips/63ca52ee1333755243707771e10ffd3754c5b5fe/UT_Relic_50101.png",
     "size": 39963,
     "sha1": "63ca52ee1333755243707771e10ffd3754c5b5fe"
+   }
+  },
+  {
+   "dir": "chips",
+   "file": "UT_Relic_50102.png",
+   "title": "UT Relic 50102.png",
+   "url": "https://patchwiki.biligame.com/images/starengine/6/65/51s3o9zrcvypq2289bxn7a2kjy6od4h.png",
+   "size": 23668,
+   "sha1": "2b3a4184eb41ff486881a187c2deb99ea3da1671",
+   "backup": {
+    "url": "https://dl.astral-chip-compass.com/assets/chips/2b3a4184eb41ff486881a187c2deb99ea3da1671/UT_Relic_50102.png",
+    "size": 23668,
+    "sha1": "2b3a4184eb41ff486881a187c2deb99ea3da1671"
+   }
+  },
+  {
+   "dir": "chips",
+   "file": "UT_Relic_50103.png",
+   "title": "UT Relic 50103.png",
+   "url": "https://patchwiki.biligame.com/images/starengine/8/80/bhxxj2o5do7uey5weyxsc9p9bu0v20e.png",
+   "size": 43541,
+   "sha1": "626f93091a0322a3722bc850ffa28985ad9843ee",
+   "backup": {
+    "url": "https://dl.astral-chip-compass.com/assets/chips/626f93091a0322a3722bc850ffa28985ad9843ee/UT_Relic_50103.png",
+    "size": 43541,
+    "sha1": "626f93091a0322a3722bc850ffa28985ad9843ee"
    }
   },
   {

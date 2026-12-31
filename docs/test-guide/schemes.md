@@ -15,7 +15,7 @@
   - `SchoolsTest`：列进方案的流派、被锁成不选的流派、目标流派三样推导；上锁的门槛取 `rules.toml [pool] max_schools`。
   - `CodecTest`：短字符串的编码和解码（第 2、3 版的固定样本、先后就是顺位、小编号穷举、保留位代表更新版本、非规范的内容拒收、第 3 版没标地图或最大编号那一位没标时拒收、校验连版本一起算、逐字符损坏和每个前缀都拒收、越界拒收、编号不认识的地图忽略并记问题）；短字符串的开头（`test_short_prefixes`：第 2、3 版都写 ACC 开头（ACC2-、ACC3-），导入时 ACC、CA 两种开头哪个版本都认，不分大小写、全角半角，别的字母不认；固定样本是 CA3- 开头，换成 ACC3- 解出来一样）。
   - `RoundTripTest`：两种分享格式往返（复制默认推荐、随机 200 套、说明和作者里含分隔符、极端组合、可读文字的写法）；带地图的方案打开 `maps` 开关往返（含地图）；`WRITE_MAPS` 开着（默认）或参数打开时标了地图的写第 3 版、没标的照写第 2 版；开关或参数关掉时一律写第 2 版。
-  - `ParseTest`：宽容解析和安全（第 2、3 版固定样本、前后带别的文字、手改的文字、坏文字与角色、旧版本的字符串、第 3 版不写「地图」算通用、运动场和认不出的地图名忽略并记问题、乱填不崩、名称和说明截断、前后缀不崩、大段粘贴限时、不是分享文字）。
+  - `ParseTest`：宽容解析和安全（第 2、3 版固定样本、前后带别的文字、手改的文字、坏文字与角色、旧版本的字符串、第 3 版不写「地图」算通用、运动场和认不出的地图名忽略并记问题、乱填不崩、名称和说明截断、前后缀不崩、大段粘贴限时、不是分享文字；粘贴超过 2 万字时截断点之前完整的最后一套照常导入，在筹码名中间、地图段之前、短字符串编码中间被截断的只记「被截断」、不导入，`test_paste_cut_last_scheme`）。
   - `DataUpdateTest`：模拟资料更新后旧的字符串和方案文件怎么读（改名、移除、更新版本的新筹码、编号表读不出）。
   - `StoreTest`：方案文件（默认位置、没有文件、增删改和上次使用、文件格式、顺位存取、行序定顺位、没变不写、备份是上一版、坏文件和旧格式、写到一半中断、来自更新版本时只读、不认识的字段原样保留、筹码行里不认识的字段跟着筹码、地图行里不认识的字段和认不出的行原样保留、先认编号再认名称、同步盘的冲突副本不动、导入、极端组合、写错不抛、写不进改存 fallback、读不了不覆盖、短暂被占用会重试、边读边删不出错）。
 - **检证对象**：`advisor/schemes.py` 的 `Tiers`、`Mark`、`Scheme`、`SchemeStore`、`ChipCodes`、`Catalog`、`get_catalog`、`load_codes`、`read_codes`、`map_codes` / `taggable_maps` / `normalize_maps`、`encode_payload` / `decode_payload`、`ShortPayload`、`parse_share`、`to_text`、`to_short`、`scheme_from_default`、`default_marks`、`default_schools`、`listed_schools`、`locked_schools`、`target_schools`、`school_of`、`clean_text` / `clean_name` / `unique_name`、`backup_path`、`CODE_MAX`、`MAP_CODE_MAX`、`SHARE_VERSION`、`SHARE_VERSION_MAPS`、`WRITE_MAPS`、`FILE_VERSION`、各 `PROBLEM_*`、`LoadNotice`、`SchemesReadOnly`；`advisor/fileio.py`；`advisor/paths.py` 的 `schemes_path`；`tools/check_data.py` 的 `codes_problems`、`map_problems`、`CODE_MAX`；`tests/support/sandbox.py` 的 `real_paths` / `temp_dir`；`tests/test_fileio.py` 的 `Disk`。
@@ -224,7 +224,7 @@
 
 - **测试观点**：
   - `LimitTest`：名称满了以后在中间打字、粘贴、输入法上屏都进不去，原有的字一个不挤掉，光标停在刚输入的字后面；离满还差几个字时只进去放得下的（末尾去掉），光标停在进去的字后面；表情占两个 UTF-16 码元、光标位置按码元算；说明里表情和汉字混着、离满还差 2 个字时只进去前 2 个，后面原有的字都在；改完存进文件再读回来仍是那份。
-  - `EscapeTest`：说明、作者里本来就有 `〖〗丨＼` 等近似字或转义符时，导出加转义、导入照原样还原，不换成 `【】｜`（`test_lookalikes_in_original_kept`、`test_hand_written_backslash`）；没有这几个字时原样（`test_plain_text_unchanged`）；随机拼的说明、作者导出再导入都完整还原（`test_random_round_trip`）。
+  - `EscapeTest`：说明、作者里本来就有 `〖〗丨〚〛〘〙∣＼` 等近似字或转义符时，导出加转义、导入照原样还原，不换成原来的字（`test_lookalikes_in_original_kept`、`test_hand_written_backslash`）；半角 `|`、`[]` 和空作者往返不变，旧文字里没转义的半角 `|` 照旧切出作者（`test_half_width_separators_round_trip`）；平常的方括号照原样导出，只有连成一套开头（如 `[X]筹码方案 v2`、`［Y］ACC2-`）时换成近似字、导入后照原样（`test_brackets_kept_unless_scheme_start`）；没有这几个字时原样（`test_plain_text_unchanged`）；随机拼的说明、作者导出再导入都完整还原（`test_random_round_trip`）。
 - **检证对象**：`advisor/ui/scheme_editor/widgets.py` 的 `_CharLimit`（限长）；编辑窗口的三个输入框（`name_edit`／`author_edit`／`note_edit`）；`advisor/schemes.py` 的 `clean_text`／`clean_name`、`to_text`、`parse_share`、`_escape_field`／`_unescape_field`。
 - **什么时候要跑**：改了输入框的限长算法，或改了 `advisor/schemes.py` 里方案名称／作者／说明的清理和分享格式的转义（`to_text`、`parse_share`）以后。
 - **怎么单独跑**：`python -B tools/run_tests.py --only test_scheme_text_fields`（上次约 1.1 秒）。
@@ -257,7 +257,7 @@
 
 - **测试观点**
   - `ExportTest`：窗口布局；按角色筛选（只列有方案的角色，角色前面有不能选的组名、只列有角色的组）、全选只管列出来的、换筛选记住勾选；默认按当前角色的方案勾选；两种格式（短字符串、可读文字）的预览和复制到剪贴板的内容完全一致；记住上次格式；别处改名/删除后刷新；剪贴板被别的程序占时写复制失败；勾选框的 Tab 次序；筹码编号表读不出时短字符串不可用；屏幕放不下时缩小；一套我的方案都没有时列表里写下一步怎么做（`EXPORT_EMPTY`，导入一套后收起，只是筛选到没有方案的角色时不写，`test_empty_guide`），七套皮肤下整段看得到、窗口和有一套方案时一样大（`test_empty_guide_all_skins`）。
-  - `ImportTest`：识别结果照对照表（「识别到 N 套：」、能导入的「✓ …」）；每种问题各写一句原因、前面写「第 N 套（名称）：」；编号表读不出时标了档位的短字符串不导入；导入只新建不覆盖（同名加「（2）」）；导出→粘贴→导入后内容相同；粘贴框空着时按钮不可用、改动后自动识别；只读时导入不可用、导出照常；一次最多 50 套 / 2 万字、超出的另起一行说明（并量本进程 CPU 时间）；导入以后每套一行加「使用这套方案」按钮，点了发 `use_requested`、按悬浮窗交回的结果换成那一句（`test_use_buttons_after_import`），方案已在别处删掉时写「这套方案已被删除」、换皮肤后接回照旧（`test_use_gone_and_restore`），导入很多套时在识别结果区里滚动、窗口不变高（`test_many_imported_rows_scroll`）。
+  - `ImportTest`：识别结果照对照表（「识别到 N 套：」、能导入的「✓ …」）；每种问题各写一句原因、前面写「第 N 套（名称）：」；编号表读不出时标了档位的短字符串不导入；导入只新建不覆盖（同名加「（2）」）；导出→粘贴→导入后内容相同；粘贴框空着时按钮不可用、改动后自动识别；只读时导入不可用、导出照常；一次最多 50 套 / 2 万字、超出的另起一行说明（并量本进程 CPU 时间），被截断的最后一套写明原因、不导入（`test_cut_last_scheme_not_imported`）；导入以后每套一行加「使用这套方案」按钮，点了发 `use_requested`、按悬浮窗交回的结果换成那一句（`test_use_buttons_after_import`），方案已在别处删掉时写「这套方案已被删除」、换皮肤后接回照旧（`test_use_gone_and_restore`），导入很多套时在识别结果区里滚动、窗口不变高（`test_many_imported_rows_scroll`）；方案写不进文件时不清空粘贴框、显示警告和「重试保存」，重试成功后变成正常已导入、不重复新建（`test_save_failure_keeps_paste_and_retries`）。
   - `MapsTest`：能导入的一套标了地图时，识别结果在目标流派后面写「适用地图 龙宫游乐园、魔法学院」（通用的不写，直接构造带 `maps` 的 `Scheme` 和 `ParseResult`，不依赖分享格式解出地图）；导出列表里标了地图的一套悬停写「适用地图：……」；`WRITE_MAPS` 为真（默认）时勾了标地图的也不写提示；把它关掉时，勾选的方案里有标了地图的才在预览框下面写提示，取消勾选、只勾通用的都不写。
   - `EscapeTest`：名称、作者、说明、未能识别的筹码名里的网页标记和 `&` 都原样显示文字（不渲染）。
   - `WordingTest`：界面文字照对照表逐字写、都在模块顶层常量里；书面语，没有语气词、不用「我」「你」指代工具（「我的方案」是功能名，不算，`test_written_language`）。

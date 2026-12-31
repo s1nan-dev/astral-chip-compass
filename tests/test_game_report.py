@@ -1192,6 +1192,112 @@ class BackfillTest(Case):
         self.assertEqual(index["seen"], (NOW + timedelta(hours=1) - logbook.GAME_GAP).isoformat(timespec="seconds"))
 
 
+class RealLogTest(Case):
+    """走真实的推荐日志文件和按时间筛选：即时拼装和补拼对同一份日志的结论要一样。"""
+
+    def write_index(self, seen):
+        folder = game_report.folder()
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "index.json").write_text(
+            json.dumps({"format": 1, "games": {}, "seen": seen}), encoding="utf-8")
+
+    def test_instant_skips_game_with_offer_before_since(self):
+        """开关前给过推荐的局，盘上有 since 以后的 unadvised 和结束，即时拼装不出报告。"""
+        self.write([offer(when="2026-01-01T10:00:00"), unadvised(when="2026-01-01T10:30:00"),
+                    gameover(when="2026-01-01T11:00:00")])
+        path = game_report.assemble(GAME, install=INSTALL, secret=SECRET, since=datetime(2026, 1, 1, 10, 10),
+                                    enabled=lambda: True, now=datetime(2026, 1, 1, 11, 1))
+        self.assertIsNone(path)
+        self.assertEqual(self.reports(), [])
+
+    def test_backfill_skips_game_with_offer_before_since(self):
+        """开关前给过推荐的局，补拼时也要看到那条 offer，不能拼成 offers 为空的报告。"""
+        self.write([offer(when="2026-01-01T10:00:00"), unadvised(when="2026-01-01T10:30:00"),
+                    gameover(when="2026-01-01T11:00:00")])
+        written = game_report.backfill(install=INSTALL, secret=SECRET, since=datetime(2026, 1, 1, 10, 10),
+                                       enabled=lambda: True, now=datetime(2026, 1, 1, 14, 0))
+        self.assertEqual(written, [])
+        self.assertEqual(self.reports(), [])
+
+    def test_backfill_watermark_sees_offer_before_since(self):
+        """补拼界线把开关前那条 offer 截在外面时，补拼仍不能把这一局当成整局没给推荐。"""
+        self.write([offer(when="2026-01-01T10:00:00"), unadvised(when="2026-01-01T10:30:00"),
+                    gameover(when="2026-01-01T11:00:00")])
+        self.write_index("2026-01-01T12:30:00")
+        game_report._reset_for_tests()
+        written = game_report.backfill(install=INSTALL, secret=SECRET, since=datetime(2026, 1, 1, 10, 10),
+                                       enabled=lambda: True, now=datetime(2026, 1, 1, 14, 0))
+        self.assertEqual(written, [])
+        self.assertEqual(self.reports(), [])
+
+    def test_instant_keeps_unadvised_only_game(self):
+        """开关前后都没有 offer、只有 unadvised、有结束的局，即时拼装出 offers 为空的报告。"""
+        self.write([unadvised(when="2026-01-01T10:30:00"), gameover(when="2026-01-01T11:00:00")])
+        path = game_report.assemble(GAME, install=INSTALL, secret=SECRET, since=datetime(2026, 1, 1, 10, 10),
+                                    enabled=lambda: True, now=datetime(2026, 1, 1, 11, 1))
+        self.assertIsNotNone(path)
+        report = self.clean(json.loads(path.read_text(encoding="utf-8")))
+        self.assertEqual((report["offers"], len(report["unadvised"])), ([], 1))
+        self.assertIsNotNone(report["end"])
+
+    def test_backfill_keeps_unadvised_only_game(self):
+        """开关前后都没有 offer、只有 unadvised、有结束的局，补拼出 offers 为空的报告。"""
+        self.write([unadvised(when="2026-01-01T10:30:00"), gameover(when="2026-01-01T11:00:00")])
+        written = game_report.backfill(install=INSTALL, secret=SECRET, since=datetime(2026, 1, 1, 10, 10),
+                                       enabled=lambda: True, now=datetime(2026, 1, 1, 14, 0))
+        self.assertEqual(len(written), 1)
+        report = self.clean(json.loads(written[0].read_text(encoding="utf-8")))
+        self.assertEqual((report["offers"], len(report["unadvised"])), ([], 1))
+        self.assertIsNotNone(report["end"])
+
+    def test_backfill_history_matches_instant(self):
+        """补拼界线截在这一局中间、同一时段另一条线还有别的局：补读的只是这一局的记录和它那几次三选一的 pick、feedback，
+        拼出来和这一局结束时即时拼装的一样（三选一不多不少、不重复，since 以前的不带进来）。"""
+        other = "g20260101-094500"
+        records = [
+            offer("o0", when="2026-01-01T08:30:00"),  # since 以前
+            {"t": "newgame", "time": "2026-01-01T09:45:00", "game": other, "lane": "b"},
+            offer("o1", when="2026-01-01T10:00:00"), pick("o1", when="2026-01-01T10:00:05"),
+            feedback("o1", when="2026-01-01T10:00:06"),
+            offer("o9", when="2026-01-01T10:05:00", game=other, lane="b"),
+            pick("o9", chosen="乙", when="2026-01-01T10:05:05"),
+            offer("o2", when="2026-01-01T10:20:00"), pick("o2", when="2026-01-01T10:20:05"),
+            offer("o3", when="2026-01-01T10:40:00"), pick("o3", when="2026-01-01T10:40:05"),
+            offer("o8", when="2026-01-01T10:45:00", game=other, lane="b"),
+            gameover(when="2026-01-01T11:00:00"), table(when="2026-01-01T11:00:10"),
+        ]
+        since = datetime(2026, 1, 1, 9, 0)
+        self.write(records)
+        path = game_report.assemble(GAME, install=INSTALL, secret=SECRET, since=since,
+                                    enabled=lambda: True, now=datetime(2026, 1, 1, 11, 1))
+        instant = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(len(instant["offers"]), 3)
+        self.assertEqual(instant["offers"][0]["feedback"], "地图因素")
+        for leftover in game_report.folder().iterdir():
+            leftover.unlink()
+        game_report._reset_for_tests()
+        self.write_index("2026-01-01T12:30:00")  # 读日志的起点是 10:30：o1、o2 在起点以前
+        game_report._reset_for_tests()
+        written = game_report.backfill(install=INSTALL, secret=SECRET, since=since,
+                                       enabled=lambda: True, now=datetime(2026, 1, 1, 14, 0))
+        mine = [p for p in written if p.name == path.name]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(json.loads(mine[0].read_text(encoding="utf-8")), instant)
+
+    def test_backfill_watermark_keeps_later_offer(self):
+        """offer 在 since 以后、在补拼界线以前、也在 since 与界线之间：补拼仍要把它带进报告。"""
+        self.write([offer(when="2026-01-01T10:00:00"), unadvised(when="2026-01-01T10:30:00"),
+                    gameover(when="2026-01-01T11:00:00")])
+        self.write_index("2026-01-01T12:30:00")
+        game_report._reset_for_tests()
+        written = game_report.backfill(install=INSTALL, secret=SECRET, since=datetime(2026, 1, 1, 9, 0),
+                                       enabled=lambda: True, now=datetime(2026, 1, 1, 14, 0))
+        self.assertEqual(len(written), 1)
+        report = self.clean(json.loads(written[0].read_text(encoding="utf-8")))
+        self.assertEqual((len(report["offers"]), len(report["unadvised"])), (1, 1))
+        self.assertIsNotNone(report["end"])
+
+
 class TargetTest(Case):
     def test_environment_wins(self):
         with mock.patch.dict(os.environ, {game_report.URL_ENV: "http://127.0.0.1:8777/v1/report"}):
@@ -1233,7 +1339,7 @@ class SendTest(Case):
         for i in range(count):
             path = game_report.folder() / f"{i:032x}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"n": i}), encoding="utf-8")
+            path.write_text(json.dumps({"n": i, "install": INSTALL}), encoding="utf-8")
             os.utime(path, (100 + i, 100 + i))
 
     def send(self, results, *, enabled=True):
@@ -1241,8 +1347,30 @@ class SendTest(Case):
         session = FakeSession(results)
         with mock.patch.object(errors, "log_error") as logged:
             out = game_report.send_pending("http://127.0.0.1:1/v1/report", enabled=(
-                enabled if callable(enabled) else lambda: enabled), session_factory=lambda: session)
+                enabled if callable(enabled) else lambda: enabled), install=INSTALL, session_factory=lambda: session)
         return out, session, logged
+
+    def test_old_install_and_unreadable_never_sent(self):
+        self.make_reports(4)
+        stale, missing, broken = [game_report.folder() / f"{i:032x}.json" for i in range(3)]
+        stale.write_text(json.dumps({"install": "b" * 32}))
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("占用")):
+            game_report.clear()
+        missing.write_bytes(b"{}")
+        broken.write_bytes(b"{")
+        self.assertEqual(game_report.pending_count(INSTALL), 1)
+        out, session, _ = self.send([(200, b"")])
+        self.assertEqual((out["sent"], out["left"]), (1, 0))
+        self.assertEqual(json.loads(gzip.decompress(session.calls[0][1]))["n"], 3)
+        self.assertFalse(self.reports())
+
+    def test_late_clear_preserves_new_install(self):
+        self.make_reports(2)
+        old = game_report.folder() / f"{0:032x}.json"
+        old.write_text(json.dumps({"install": "b" * 32}))
+        game_report.clear("b" * 32, current=lambda: INSTALL)
+        self.assertFalse(old.exists())
+        self.assertEqual(game_report.pending_count(INSTALL), 1)
 
     def test_accepted_deleted(self):
         self.make_reports(1)
@@ -1250,7 +1378,7 @@ class SendTest(Case):
         self.assertEqual((out["sent"], out["deleted"], out["left"]), (1, 1, 0))
         self.assertEqual(len(session.calls), 1)
         url, data, headers, kwargs = session.calls[0]
-        self.assertEqual(json.loads(gzip.decompress(data)), {"n": 0})
+        self.assertEqual(json.loads(gzip.decompress(data)), {"n": 0, "install": INSTALL})
         self.assertEqual(headers["Content-Type"], "application/json")
         self.assertEqual(headers["Content-Encoding"], "gzip")
         self.assertEqual(headers["User-Agent"], update.USER_AGENT)
@@ -1349,7 +1477,7 @@ class IntakeTest(Case):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
             url = f"http://127.0.0.1:{server.server_address[1]}/v1/report"
-            out = game_report.send_pending(url, enabled=lambda: True)
+            out = game_report.send_pending(url, install=INSTALL, enabled=lambda: True)
             self.assertEqual((out["sent"], out["deleted"], out["left"]), (1, 1, 0))
             self.assertFalse(path.exists())
             stored = list(data_dir.glob("players/raw/*/*.json.gz"))

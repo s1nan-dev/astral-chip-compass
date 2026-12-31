@@ -28,7 +28,9 @@ import numpy as np
 from .. import paths, perfstats
 from ..data import DB, MATCH_MIN, MATCH_SURE, _norm
 from .anchors import (
-    CONTEND_RING_BELOW_TITLE_U, CONTEND_RING_DX_U, CONTEND_RING_RADIUS_U, CONTEND_RINGS_MIN, FOREIGN_TITLES, FOREIGN_WORDS, HIDDEN_UI, HIDDEN_UI_ABOVE_BOTTOM, HIDDEN_UI_BELOW_MID, HIDDEN_UI_HALF,
+    CONTEND_RIM_MIN, CONTEND_RIM_RADIUS_U, CONTEND_RIM_VAL_MAX, CONTEND_RING_BELOW_TITLE_U, CONTEND_RING_DX_U,
+    CONTEND_RING_RADIUS_U, CONTEND_RING_VAL_MIN, CONTEND_RINGS_MIN,
+    FOREIGN_TITLES, FOREIGN_WORDS, HIDDEN_UI, HIDDEN_UI_ABOVE_BOTTOM, HIDDEN_UI_BELOW_MID, HIDDEN_UI_HALF,
     NAME_BELOW_TITLE_U, NAME_STRIP_SIZE, NAME_STRIP_U, OCR_HEIGHT, OCR_TOP, OCR_WIDTH, PLAYER_LIST_RIGHT, REF_UNIT,
     REROLL_BELOW_TITLE_U, REROLL_COUNT_BELOW_U, REROLL_COUNT_DY_U, REROLL_FROM_RIGHT, REROLL_LABEL, RING_ANGLES,
     RING_BELOW_NAME_U, RING_RADIUS_U, TEAM_ABOVE_U, TEAM_BANNER, TEAM_BANNER_ABOVE_U, TITLE, TITLE_HANT, TITLE_TEXTS,
@@ -432,8 +434,8 @@ def _match_chip(db: DB, text: str) -> tuple[str | None, float]:
     return name, score
 
 
-def _ring_rarity(img: np.ndarray, cx: float, cy: float, radius: float) -> str | None:
-    """在圆环上取若干个点，按色相判断蓝 / 紫 / 金。"""
+def _ring_votes(img: np.ndarray, cx: float, cy: float, radius: float, val_min: int = 90) -> dict[str, int]:
+    """在圆环上取若干个点，按色相数蓝 / 紫 / 金各有几个点；饱和度不够、亮度不到 val_min 的点不算。"""
     h, w = img.shape[:2]
     patch = max(1, round(radius * 0.035))
     votes = {"蓝": 0, "紫": 0, "金": 0}
@@ -444,7 +446,7 @@ def _ring_rarity(img: np.ndarray, cx: float, cy: float, radius: float) -> str | 
             continue
         block = img[y - patch : y + patch + 1, x - patch : x + patch + 1]
         hue, sat, val = cv2.cvtColor(block, cv2.COLOR_BGR2HSV).reshape(-1, 3).mean(axis=0)
-        if sat < 90 or val < 90:
+        if sat < 90 or val < val_min:
             continue
         if 80 <= hue <= 125:
             votes["蓝"] += 1
@@ -452,16 +454,39 @@ def _ring_rarity(img: np.ndarray, cx: float, cy: float, radius: float) -> str | 
             votes["紫"] += 1
         elif 8 <= hue <= 35:
             votes["金"] += 1
+    return votes
+
+
+def _ring_rarity(img: np.ndarray, cx: float, cy: float, radius: float) -> str | None:
+    """圆环的颜色：蓝 / 紫 / 金里点数最多、且不少于 3 个点的那一种（_ring_votes）；都不够时为 None。"""
+    votes = _ring_votes(img, cx, cy, radius)
     best = max(votes, key=votes.get)
     return best if votes[best] >= 3 else None
 
 
+def _dark_rim(img: np.ndarray, cx: float, cy: float, radius: float) -> bool:
+    """这个半径上是不是一圈黑边（竞争界面的圆环外面那一圈，见 anchors.CONTEND_RIM_*）。"""
+    h, w = img.shape[:2]
+    dark = 0
+    for angle in RING_ANGLES:
+        x = round(cx + radius * math.cos(math.radians(angle)))
+        y = round(cy + radius * math.sin(math.radians(angle)))
+        dark += 0 <= x < w and 0 <= y < h and int(img[y, x].max()) < CONTEND_RIM_VAL_MAX
+    return dark >= CONTEND_RIM_MIN
+
+
 def is_contend_screen(img: np.ndarray, title_cx: float, title_cy: float, unit: float) -> bool:
     """标题是「请选择一枚战斗筹码」的画面，是不是异变图书馆选「未解的形态」转变方向的竞争界面（四个金色圆环排一排）。
-    这个界面上的筹码是地图发放的，不是筹码三选一，不出推荐、不记账。位置和取样见 anchors.CONTEND_RING_*。"""
+    这个界面上的筹码是地图发放的，不是筹码三选一，不出推荐、不记账。位置和取样见 anchors.CONTEND_RING_*。
+    只数够亮的点（CONTEND_RING_VAL_MIN），圆环外面还要有一圈黑边（_dark_rim）：金黄色地面的地图上，真三选一的这四处是地面，
+    色相也是金，压暗以后不够亮，刚弹出、还没压暗时没有黑边。"""
     y = title_cy + CONTEND_RING_BELOW_TITLE_U * unit
     radius = CONTEND_RING_RADIUS_U * unit
-    gold = sum(_ring_rarity(img, title_cx + dx * unit, y, radius) == "金" for dx in CONTEND_RING_DX_U)
+    gold = 0
+    for dx in CONTEND_RING_DX_U:
+        votes = _ring_votes(img, title_cx + dx * unit, y, radius, CONTEND_RING_VAL_MIN)
+        gold += (votes["金"] >= 3 and votes["金"] == max(votes.values())
+                 and _dark_rim(img, title_cx + dx * unit, y, CONTEND_RIM_RADIUS_U * unit))
     return gold >= CONTEND_RINGS_MIN
 
 
@@ -619,22 +644,24 @@ def _reread_count(img: np.ndarray, button: Line, unit: float) -> int | None:
     return _count_near(lines, near, unit) if near is not button else _count_near([button, *lines], button, unit)
 
 
-def read_chip_select(img: np.ndarray, db: DB, info: dict | None = None) -> ChipSelect | None:
+def read_chip_select(img: np.ndarray, db: DB, info: dict | None = None, contend: bool = True) -> ChipSelect | None:
     """img 是游戏窗口客户区的 BGR 图。不是三选一界面时返回 None。
 
     info：传入一个字典时，读不到简体或繁体标题的情况下填 info["foreign"]（画面像不像其他语言的三选一），
     供 Session 判断游戏语言（见 Session.on_language）；另外一律填 info["lines"]（这次读到的各段文字，记下快读法要裁的位置用，
     见 select_layout）。认出的是异变图书馆选转变方向的竞争界面（is_contend_screen，返回 None）时填 info["contend"] 为真，
-    别的时候不填。收 Frame 或 ndarray。
+    别的时候不填。contend 为 False 时不往竞争界面上认（当前地图没有会转变的筹码，见 Session.contend_possible）。
+    收 Frame 或 ndarray。
     """
     img = as_frame(img).image
     lines = _ocr_lines(img)
     if info is not None:
         info["lines"] = lines
-    return _parse_select(img, lines, db, info)
+    return _parse_select(img, lines, db, info, contend)
 
 
-def _parse_select(img: np.ndarray, lines: list[Line], db: DB, info: dict | None = None) -> ChipSelect | None:
+def _parse_select(img: np.ndarray, lines: list[Line], db: DB, info: dict | None = None,
+                  contend: bool = True) -> ChipSelect | None:
     """读到的各段文字（lines，原图像素）→ ChipSelect：按标题定位，再按位置挑筹码名、概率行、刷新按钮，看圆环颜色和绿框。
     完整读法（read_chip_select，lines 是整幅识别读到的）和快读法（read_chip_select_fast，lines 是按记下的位置裁出来、
     每块认成的一段）共用这一套。img 是整幅画面（看圆环、绿框，刷新次数读不出时放大重读）。"""
@@ -647,7 +674,7 @@ def _parse_select(img: np.ndarray, lines: list[Line], db: DB, info: dict | None 
         info["foreign"] = False
 
     unit = title.width / TITLE_WIDTH_U
-    if is_contend_screen(img, title.cx, title.cy, unit):
+    if contend and is_contend_screen(img, title.cx, title.cy, unit):
         if info is not None:
             info["contend"] = True  # 识别流程据此把这一帧交给记账的竞争界面那一路（Session.on_contend）
         return None

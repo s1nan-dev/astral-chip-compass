@@ -8,10 +8,11 @@
 这条测试只能查出「换个顺序结果就变」的错；每种顺序都错得一样的（例如某个缓存一直取不到、每次都现算出同一个错值）
 要靠 test_engine 等按数值核对的测试和基准比对。
 
-覆盖 Memo 的十三项缓存：score、parts、setup、values、future、endless、endless_chain、knife、heal、partner、reroll、
-lookahead_keys、survival（另有只算一次的 picks），按筹码方案计算时另有档位前瞻的 tier_future、tier_values（SCHEME_CACHES）。
-按名字检查它们确实被写到过，缓存改了组织方式时 CACHES 跟着改。endless_chain（循环往复给的刷新里多出来的那几次按下一次三选一
-的连刷递推估值）在之后的三选一的筹码池里有循环往复、刷新次数加上它给的以后有多出来的局面里写到。
+覆盖 Memo 的十四项缓存：score、parts、setup、values、future、endless、endless_chain、knife、heal、partner、reroll、
+lookahead_keys、survival、levels（另有只算一次的 picks），按筹码方案计算时另有档位前瞻的 tier_future、tier_values
+（SCHEME_CACHES）。按名字检查它们确实被写到过，缓存改了组织方式时 CACHES 跟着改。levels 是收入降档后的有效档位级数
+（scheme_rank.effective_level），按方案计算时对候选逐个查一遍就会写到。endless_chain（循环往复给的刷新里多出来的那几次
+按下一次三选一的连刷递推估值）在之后的三选一的筹码池里有循环往复、刷新次数加上它给的以后有多出来的局面里写到。
 """
 import unittest
 
@@ -26,8 +27,8 @@ from tests.test_engine_sanity import corpus
 # 每项缓存（Scorer.memo 上的名字）：这批局面算过一遍之后应当非空（覆盖检查用）
 CACHES = ("score", "parts", "setup", "values", "future", "endless", "endless_chain", "knife", "heal", "partner", "reroll",
           "lookahead_keys", "survival")
-# 只在按筹码方案计算时用的缓存（档位前瞻）
-SCHEME_CACHES = ("tier_future", "tier_values")
+# 只在按筹码方案计算时用的缓存（档位前瞻、按筹码名的有效档位）
+SCHEME_CACHES = ("tier_future", "tier_values", "levels")
 # 三个概率的缓存：至少有一个局面里同一个 Scorer 缓存了不同的值。全是 0（之后没有三选一、筹码都够不上推荐线）时，
 # 键漏了地图或筹码也串不出差别，检查等于空跑
 CHANCE_CACHES = ("knife", "heal", "partner")
@@ -72,6 +73,7 @@ def build_probes(scorer, st, offer, rarity) -> list:
             # 档位前瞻（Memo.tier_future、tier_values）：键和前瞻的 future 一样、值不一样，混在一起查才看得出串没串
             probes.append((f"tier_lookahead:{i}", lambda n=name: repr(scorer.tier_lookahead(n, owned))))
             probes.append((f"tier_ahead:{i}", lambda n=name: repr(scorer.tier_ahead(n, owned))))
+            probes.append((f"effective_level:{i}", lambda n=name: repr(scorer.effective_level(n))))
             for m in scorer.maps:
                 probes.append((f"tier_future_on:{i}:{m!r}",
                                lambda n=name, m=m: repr(tier_future(scorer, (*owned, n), map_name=m))))
@@ -183,8 +185,8 @@ class CacheOrderTest(unittest.TestCase):
                          "这几个概率缓存在每个局面里都只存了同一个值：换几个 EXTRA（多张候选地图、角色带美工刀设置、之后还有三选一）")
 
     def test_order_independent_with_scheme(self):
-        # 按筹码方案计算时同样顺序无关（方案分支用 parts._scheme_school_parts 等，填的还是这十三项缓存，另有档位前瞻的
-        # tier_future、tier_values 两项）
+        # 按筹码方案计算时同样顺序无关（方案分支用 parts._scheme_school_parts 等，填的还是这十四项缓存，另有档位前瞻的
+        # tier_future、tier_values 和有效档位 levels 三项）
         checked = 0
         touched: set = set()
         for hero, st, offer, rarity in self.cases[::8]:
@@ -196,7 +198,7 @@ class CacheOrderTest(unittest.TestCase):
                 touched |= written
             checked += 1
         self.assertGreaterEqual(checked, 5)
-        self.assertEqual(set(SCHEME_CACHES) - touched, set(), "档位前瞻的缓存一个局面都没写到")
+        self.assertEqual(set(SCHEME_CACHES) - touched, set(), "档位前瞻和有效档位的缓存一个局面都没写到")
 
     def check(self, st, offer, rarity, scheme=None) -> tuple[set, set]:
         """按每种顺序各建一个 Scorer 查一遍、和第一种（normal）逐位比；再在第一种的那个 Scorer 上按每种顺序重查。

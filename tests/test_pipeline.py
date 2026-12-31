@@ -847,7 +847,7 @@ class FlowTest(unittest.TestCase):
             self.hud_calls.append(full)
             return Hud(round=self.round)
 
-        def fake_select(img, db, info=None):
+        def fake_select(img, db, info=None, **kw):
             if info is not None and self.select_info is not None:
                 info["foreign"] = self.select_info
             return None

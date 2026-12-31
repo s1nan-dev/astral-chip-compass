@@ -103,6 +103,7 @@ def stop_download(self):
 os.environ[wording.NO_DOWNLOAD_ENV] = "1"  # 不下载识别用的图片，也不画皮肤预览图
 patches = [
     mock.patch.object(build_mod, "STATE_FILE", work / "state.json"),              # 设置文件放在临时文件夹
+    mock.patch.object(main_mod, "logs_dir", lambda: work / "logs"),                # 占用记录（logs\usage.jsonl）写进临时文件夹
     mock.patch.object(build_mod, "gamelog", gamelog),                             # 识别记录不写 logs\games
     mock.patch.object(build_mod, "open_scheme_store", return_value=None),         # 不读写筹码方案文件
     mock.patch.object(main_mod, "Hotkey", return_value=mock.MagicMock()),         # 不注册全局热键

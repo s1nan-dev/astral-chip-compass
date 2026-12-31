@@ -44,7 +44,7 @@ import re
 import sys
 import tempfile
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -605,12 +605,25 @@ def _adopt(src: Path, dst: Path) -> None:
         log.warning("把 %s 复制成 %s 失败：%s", src.name, dst.name, _error_detail(e))
 
 
+# 文件格式由各自的读写模块决定，不能让路径层加载资料库或界面。
+_file_checks: dict[str, Callable[[bytes], object]] = {}
+_backup_policies: dict[str, Callable[[Path, bytes], bool]] = {}
+
+
+def register_storage(name: str, check: Callable[[bytes], object], *,
+                     backup: Callable[[Path, bytes], bool] | None = None) -> None:
+    """首次取设置路径前登记文件的读取条件，以及替换前是否应按原样备份。"""
+    _file_checks[name] = check
+    if backup:
+        _backup_policies[name] = backup
+
+
 def _take_back(fallback: Path, personal: Path) -> Fallback | None:
     """个人目录能用时，处理程序目录里退回期间存的文件 fallback（没有时什么都不做）。
 
     它比个人目录里的 personal 新（修改时间更晚）、或个人目录里还没有时，把它的内容写进 personal（先写临时文件、刷盘、
     再替换，被替换的那份留作 personal.bak，同一套保证见 advisor/fileio.py）；内容相同、或个人目录里的更新时不写。
-    personal 是坏的（不是完整的 JSON：写到一半、被改坏）时不拿它盖掉 .bak，.bak 里还能用的那份留着。然后把
+    personal 是坏的（内容不能按对应的文件格式加载）时不拿它盖掉 .bak，.bak 里还能用的那份留着。然后把
     fallback 改名为「原名.used-时间」（_mark_used），以后不再写回。读不了 fallback 时这次不处理、不标记，下次启动再试。
     个人目录里的那份读不了、或写不进个人目录时返回原因：这次运行按个人目录写不进处理（改用程序目录里的文件，较新的内容不丢）。"""
     try:
@@ -628,7 +641,15 @@ def _take_back(fallback: Path, personal: Path) -> Fallback | None:
         except FileNotFoundError:
             old, newer = None, True
         if newer and data != old:
-            fileio.write_bytes(personal, data, backup=True, backup_check=json.loads)
+            check = _file_checks.get(personal.name, json.loads)
+            try:
+                check(data)
+            except fileio.BAD_CONTENT as e:
+                log.warning("%s 的内容不可用（%s），保留两处原文件", fallback.name, _error_detail(e))
+                return None
+            policy = _backup_policies.get(personal.name)
+            backup = policy is None or policy(personal, data)
+            fileio.write_bytes(personal, data, backup=backup, backup_check=check)
             log.info("%s 比个人目录里的 %s 新，已写进个人目录", fallback.name, personal.name)
     except (OSError, ValueError) as e:
         log.warning("把 %s 写回个人目录的 %s 失败：%s", fallback.name, personal.name, _error_detail(e))

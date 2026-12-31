@@ -105,7 +105,7 @@ class SettingsTest(Case):
         self.assertFalse(self.report.enabled())  # enabled 回调马上变假
         self.assertEqual((self.session.settings.report_install, self.session.settings.report_secret,
                           self.session.settings.report_since), ("", "", ""))
-        self.game_report.clear.assert_called_once_with()
+        self.game_report.clear.assert_called_once_with("0123456789abcdef0123456789abcdef", current=self.report.install)
 
     def test_on_again_gets_new_ids_and_time(self):
         self.report.ensure()
@@ -205,6 +205,7 @@ class StartupTest(Case):
         self.later[0][1]()
         self.game_report.backfill.assert_called_once()
         self.game_report.send_pending.assert_called_once()
+        self.assertEqual(self.game_report.send_pending.call_args.kwargs["install"], self.report.install())
         self.assertEqual(self.game_report.backfill.call_args.kwargs["secret"],
                          self.session.settings.report_secret)
         self.assertEqual(self.game_report.send_pending.call_args.args, ("http://127.0.0.1/v1/report",))
@@ -227,7 +228,7 @@ class StartupTest(Case):
     def test_disabled_still_sends_nothing(self):
         self.session.settings.report_enabled = False
         self.report.startup()
-        self.game_report.clear.assert_called_once_with()
+        self.game_report.clear.assert_called_once_with("", current=self.report.install)
         self.assertEqual(self.later, [])
         self.game_report.backfill.assert_not_called()
         self.game_report.send_pending.assert_not_called()

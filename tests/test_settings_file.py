@@ -480,6 +480,17 @@ class OrphanBackupTest(_Case):
 
 
 class SaveTest(_Case):
+    def test_opt_out_survives_backup_restore(self):
+        original = UiSettings(hero="凛", report_enabled=True, report_install="a" * 32,
+                              report_secret="b" * 32, report_since=datetime.now().isoformat(timespec="seconds"))
+        original.save(self.path)
+        UiSettings(hero="芬妮", report_enabled=False).save(self.path)
+        self.path.write_bytes(b"{")
+        restored = UiSettings.load(self.path)
+        self.assertEqual(restored.hero, "凛")
+        self.assertEqual((restored.report_enabled, restored.report_install, restored.report_secret,
+                          restored.report_since), (False, "", "", ""))
+
     def test_backup_is_previous_version(self):
         """第一次存（原来没有文件）不建 .bak；之后每次真写时，原来的内容留作 .bak（只留一份：上一个版本）。"""
         self.assertEqual(Settings(hero="凛").save(self.path), self.path)

@@ -119,10 +119,14 @@ TEXT_SEP = "｜"  # 可读文字各段之间
 TEXT_LIST_SEP = "、"  # 筹码、地图之间
 SHORT_TEXT = "【{name}】ACC2-{code}"  # 短字符串（ACC2 的 2 是分享格式的版本 SHARE_VERSION；第 2、3 版都写 ACC 开头）
 SHORT_TEXT_MAPS = "【{name}】ACC3-{code}"  # 带适用地图的短字符串（ACC3 的 3 是分享格式第 3 版；导入时 CA3 也认）
-# 说明、作者里写出【】｜时，可读文字分不清各段（会被当成名称、分段标记或另一套的开头）：导出时换成近似的全角字
-# （TEXT_LOOKALIKE），导入时换回来。原文里本来就有的近似字和转义符 TEXT_ESCAPE_MARK 前面另加一个转义符，导入时照原样
-# 留下、不换成【】｜，内容完整还原（_escape_field、_unescape_field）。名称不用换：clean_name 已经把名称里的【】换成〔〕。
-TEXT_LOOKALIKE = {"【": "〖", "】": "〗", "｜": "丨"}
+# 说明、作者里写出【】｜或半角 | 时，可读文字分不清各段（会被当成名称、分段标记或另一套的开头）：导出时换成近似的
+# 全角字（TEXT_LOOKALIKE），导入时换回来。方括号 [] ［］ 平常照原样写（说明里常用，换了以后旧版本和别处读到的是近似字），
+# 只有和后面的字连成一套的开头（_START，如「[X]筹码方案 v2」）时才换（TEXT_BRACKETS）。原文里本来就有的近似字和转义符
+# TEXT_ESCAPE_MARK 前面另加一个转义符，导入时照原样留下、不换成原来的字，内容完整还原（_escape_field、_unescape_field）。
+# 名称不用换：clean_name 已经把名称里的【】换成〔〕。半角 | 和方括号是后来加的，旧版本导出的说明里没转义的半角 | 照导入时
+# 原来的规则切分（不和现在的手写文字区分）。
+TEXT_BRACKETS = {"[": "〚", "]": "〛", "［": "〘", "］": "〙"}
+TEXT_LOOKALIKE = {"【": "〖", "】": "〗", "｜": "丨", "|": "∣", **TEXT_BRACKETS}
 TEXT_ESCAPE_MARK = "＼"
 
 # ------------------------------------------------------------ 读取方案文件、导入时的结果种类
@@ -136,6 +140,8 @@ NOTICE_NEWER = "newer_version"  # 文件来自更新版本的拾星助手：只�
 PROBLEM_BAD_CODE = "bad_code"  # 短字符串不完整或被改动（校验不符）
 PROBLEM_BAD_TEXT = "bad_text"  # 方案文字格式不正确
 PROBLEM_NEWER = "newer_version"  # 来自更新版本的拾星助手（短字符串 CA4、ACC4 及以上、方案文字 v4 及以上，或用了本版本没有的标志）
+# 粘贴内容超过 PASTE_MAX_CHARS，这一套在截断点还没结束（看不到它的行尾、下一套的开头或编码之后的字），无法确认完整
+PROBLEM_TRUNCATED = "truncated"
 # 筹码编号表（data/chip_codes.json）读不出来：短字符串里标了档位的筹码一个都认不出，这一套不导入（不当成「来自更新版本」）
 PROBLEM_NO_CODES = "codes_unavailable"
 PROBLEM_UNKNOWN_CODES = "unknown_codes"  # 有 count 个筹码编号本版本资料库里没有（可能来自更新版本），已忽略
@@ -147,11 +153,11 @@ PROBLEM_HERO_ID = "unknown_hero_id"  # 短字符串里的角色编号 hero_id �
 PROBLEM_HERO_NAME = "unknown_hero"  # 方案文字里的角色名 hero 资料库未收录，跳过这一套
 PROBLEM_NAME_CUT = "name_truncated"  # 名称超过 NAME_MAX 个字，已截断
 PROBLEM_NOTE_CUT = "note_truncated"  # 说明超过 NOTE_MAX 个字，已截断
-PROBLEM_ORDER = (PROBLEM_BAD_CODE, PROBLEM_BAD_TEXT, PROBLEM_NEWER, PROBLEM_NO_CODES, PROBLEM_UNKNOWN_CODES,
-                 PROBLEM_REMOVED, PROBLEM_UNKNOWN_NAMES, PROBLEM_UNKNOWN_MAP_CODES, PROBLEM_UNKNOWN_MAP_NAMES,
-                 PROBLEM_HERO_ID, PROBLEM_HERO_NAME, PROBLEM_NAME_CUT, PROBLEM_NOTE_CUT)
-FATAL_PROBLEMS = frozenset((PROBLEM_BAD_CODE, PROBLEM_BAD_TEXT, PROBLEM_NEWER, PROBLEM_NO_CODES, PROBLEM_HERO_ID,
-                            PROBLEM_HERO_NAME))
+PROBLEM_ORDER = (PROBLEM_BAD_CODE, PROBLEM_BAD_TEXT, PROBLEM_NEWER, PROBLEM_TRUNCATED, PROBLEM_NO_CODES,
+                 PROBLEM_UNKNOWN_CODES, PROBLEM_REMOVED, PROBLEM_UNKNOWN_NAMES, PROBLEM_UNKNOWN_MAP_CODES,
+                 PROBLEM_UNKNOWN_MAP_NAMES, PROBLEM_HERO_ID, PROBLEM_HERO_NAME, PROBLEM_NAME_CUT, PROBLEM_NOTE_CUT)
+FATAL_PROBLEMS = frozenset((PROBLEM_BAD_CODE, PROBLEM_BAD_TEXT, PROBLEM_NEWER, PROBLEM_TRUNCATED, PROBLEM_NO_CODES,
+                            PROBLEM_HERO_ID, PROBLEM_HERO_NAME))
 
 FORMAT_TEXT = "text"  # ParsedScheme.kind：可读文字
 FORMAT_SHORT = "short"  # ParsedScheme.kind：短字符串
@@ -961,7 +967,8 @@ def decode_payload(code: str, version: int = SHARE_VERSION) -> ShortPayload:
 
 # ------------------------------------------------------------ 生成分享的文字
 
-_LOOKALIKE_TABLE = str.maketrans(TEXT_LOOKALIKE)
+_LOOKALIKE_TABLE = str.maketrans({k: v for k, v in TEXT_LOOKALIKE.items() if k not in TEXT_BRACKETS})
+_BRACKET_TABLE = str.maketrans(TEXT_BRACKETS)
 _ORIGINAL_OF = {v: k for k, v in TEXT_LOOKALIKE.items()}
 _LOOKALIKES = "".join(_ORIGINAL_OF)
 # 原文里要在前面加转义符的：近似字一律加；转义符只在后面紧跟着【】｜、近似字或转义符时加（导入时那两个字才连着认）
@@ -972,20 +979,22 @@ _TO_UNESCAPE = re.compile(f"{re.escape(TEXT_ESCAPE_MARK)}([{re.escape(_LOOKALIKE
 
 
 def _escape_field(text: str) -> str:
-    """可读文字里的说明、作者：原有的近似字（和紧跟在它们、【】｜前面的转义符）前面加一个转义符，再把【】｜换成近似字
-    （见 TEXT_LOOKALIKE）。"""
-    return _TO_ESCAPE.sub(lambda m: TEXT_ESCAPE_MARK + m.group(), text).translate(_LOOKALIKE_TABLE)
+    """可读文字里的说明、作者：原有的近似字（和紧跟在它们、要换的字前面的转义符）前面加一个转义符，再把【】｜| 换成近似字；
+    方括号只在连成一套的开头（_START）时换（见 TEXT_LOOKALIKE、TEXT_BRACKETS）。"""
+    text = _TO_ESCAPE.sub(lambda m: TEXT_ESCAPE_MARK + m.group(), text)
+    return _START.sub(lambda m: m.group().translate(_BRACKET_TABLE), text).translate(_LOOKALIKE_TABLE)
 
 
 def _unescape_field(text: str) -> str:
-    """_escape_field 反过来：转义符后面的近似字、转义符照原样留下，单独的近似字换回【】｜。别的转义符（手写的）照原样。"""
+    """_escape_field 反过来：转义符后面的近似字、转义符照原样留下，单独的近似字换回原来的字（见 TEXT_LOOKALIKE）。
+    别的转义符（手写的）照原样。"""
     return _TO_UNESCAPE.sub(lambda m: m.group(1) if m.group(1) is not None else _ORIGINAL_OF[m.group(2)], text)
 
 
 def to_text(scheme: Scheme, *, maps: bool | None = None) -> str:
     """可读文字：【名称】筹码方案 v2｜角色｜必选：……｜推荐：……｜可选：……｜不选：……｜地图：……｜说明：……｜作者：……，
     没有的项不写。每一档按顺位列出（导入时按列出的先后定顺位）；资料更新后对不上的筹码（stale）不写。说明、作者里的
-    【】｜换成近似字（_escape_field），导入时还原。
+    【】｜| 和连成一套开头的方括号换成近似字（_escape_field），导入时还原。
 
     maps 为真、方案又标了地图时写第 3 版（加「地图」一段，地图按编号排）；否则照写第 2 版。maps 为 None 时按 WRITE_MAPS
     （开着：标了地图的写第 3 版）。"""
@@ -1124,7 +1133,9 @@ def parse_share(text: str, catalog: Catalog | None = None) -> ParseResult:
 
     一套从【名称】开始：可读文字到这一行结束（或同一行里下一套的开头），短字符串到编码结束。有问题的那套在
     problems 里写明（FATAL_PROBLEMS 里的那几种不能导入），不影响其他套。最多处理前 PASTE_MAX_CHARS 个字、
-    前 PASTE_MAX_SCHEMES 套。模糊匹配用的是 Catalog 里共用的对象：不要在两个线程里同时解析。"""
+    前 PASTE_MAX_SCHEMES 套；粘贴内容超过 PASTE_MAX_CHARS 时，最后一套看不到它的行尾、下一套的开头或编码之后的字
+    （没法确认在截断点之前已经完整结束）的，记 PROBLEM_TRUNCATED、不导入：少了筹码或地图范围变了的话看不出来。
+    模糊匹配用的是 Catalog 里共用的对象：不要在两个线程里同时解析。"""
     cat = catalog or get_catalog()
     text = text if isinstance(text, str) else ""
     cut = len(text) > PASTE_MAX_CHARS
@@ -1134,23 +1145,30 @@ def parse_share(text: str, catalog: Catalog | None = None) -> ParseResult:
     starts = starts[:PASTE_MAX_SCHEMES + 1]  # 多留一个，用来定第 PASTE_MAX_SCHEMES 套在哪里结束
     budget = [_FUZZY_BUDGET]
     items = []
-    for i, m in enumerate(starts[:PASTE_MAX_SCHEMES]):
-        end = len(text)
+    processed = starts[:PASTE_MAX_SCHEMES]
+    for i, m in enumerate(processed):
         line_end = _LINE_END.search(text, m.end())
-        if line_end:
-            end = line_end.start()
-        if i + 1 < len(starts):
-            end = min(end, starts[i + 1].start())
+        end = line_end.start() if line_end else len(text)
+        next_start = starts[i + 1].start() if i + 1 < len(starts) else None
+        if next_start is not None:
+            end = min(end, next_start)
         raw_name = next((g for g in (m.group("n1"), m.group("n2"), m.group("n3")) if g is not None), "")
         name, name_cut = clean_name(raw_name)
         notes = [Problem(PROBLEM_NAME_CUT)] if name_cut else []
         segment = text[m.end():end]
+        reaches_cut = cut and i + 1 == len(processed) and line_end is None and next_start is None
         if m.group("text"):
             item = _parse_text(name, _version(m.group("tv")), segment, cat, notes, budget)
+            truncated = reaches_cut
         else:
             item = _parse_short(name, _version(m.group("sv")), segment, cat, notes)
             end = m.end() + item[2] if item[2] is not None else end
+            truncated = reaches_cut and (item[2] is None or end >= len(text))
         scheme, problems = item[0], _sorted_problems(item[1])
+        if truncated:
+            # 被截断的这一套只写截断（和名称截短）：截断处半截的筹码名、角色名、段名报出来的「未能识别」「格式不正确」
+            # 只是截断造成的，一起列出来反倒让人以为这一套照常导入了一部分
+            problems = _sorted_problems((*notes, Problem(PROBLEM_TRUNCATED)))
         if any(p.fatal for p in problems):
             scheme = None
         items.append(ParsedScheme(index=i + 1, name=name, kind=FORMAT_TEXT if m.group("text") else FORMAT_SHORT,
@@ -1835,6 +1853,16 @@ def _file_version(top: dict) -> int:
     if version < FILE_VERSION:
         raise _BadFile(f"旧格式的方案文件（版本 {version}）")
     return version
+
+
+def _check_storage(data: bytes) -> None:
+    """回迁也要按方案库的版本和条目结构验证，合法的 JSON 不一定是可用的方案。"""
+    top = _decode(data)
+    newer = _file_version(top) > FILE_VERSION
+    _parse_file(top, get_catalog(), strict=not newer)
+
+
+paths.register_storage(paths.SCHEMES_NAME, _check_storage)
 
 
 def _atomic_write(path: Path, data: bytes, check: Callable[[bytes], object] | None) -> None:

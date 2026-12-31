@@ -11,7 +11,8 @@ B. 真样本（FastSampleTest）：samples 里几张三选一截图（四种窗�
    真的文字识别：同一张上快读和完整读逐项相同；同一窗口大小下拿另一张记的位置读也相同；画面大小不同、不是三选一的画面、
    位置整体偏了几十像素时退回，或读出和完整读法相同的结果，不会读出别的。样本不随仓库发布，缺了就跳过。
 C. 竞争界面（ContendTest）：标题和三选一一样、下面四个金色圆环的转变方向界面不当三选一（合成画面，真的圆环取样），完整读法
-   在 info 里填 contend；拿三选一记下的位置快读它时交回原因、退回完整读法。
+   在 info 里填 contend；拿三选一记下的位置快读它时交回原因、退回完整读法。地面是金黄色的三选一（合成的和真样本各有）
+   照旧是三选一。
 """
 from __future__ import annotations
 
@@ -459,7 +460,48 @@ class ContendTest(unittest.TestCase):
         self.assertEqual(seen.rarity, ["金", "金", "金"])
 
 
+    def test_contend_off(self):
+        """contend 为 False（当前地图没有会转变的筹码）时，四个圆环都在也不往竞争界面上认，info 里不填。"""
+        info: dict = {}
+        with mock.patch.object(chip_select, "_ocr_lines", return_value=full_lines(self.geo)):
+            seen = read_chip_select(self.canvas(self.contend_rings()), DB, info=info, contend=False)
+        self.assertEqual(seen.names, NAMES)
+        self.assertNotIn("contend", info)
+
+    def test_bright_gold_ground_still_select(self):
+        """三选一刚弹出、棋盘还没压暗：金黄地面够亮，但没有圆环外面那圈黑边，照旧不当竞争界面；画上带黑边的圆环就认得出。"""
+        u, g = self.geo.unit, self.geo
+        ground = np.full((g.h, g.w, 3), (40, 150, 230), np.uint8)  # BGR，色相约 17、亮度 230
+        self.assertFalse(chip_select.is_contend_screen(ground, g.tx, g.ty, u))
+        for x, y in self.contend_rings():
+            cv2.circle(ground, (round(x), round(y)), round(0.31 * u), (20, 20, 20), -1)
+            cv2.circle(ground, (round(x), round(y)), round(0.245 * u), GOLD, max(2, round(0.06 * u)))
+        self.assertTrue(chip_select.is_contend_screen(ground, g.tx, g.ty, u))
+
+    def test_dim_gold_ground_still_select(self):
+        """棋盘地面整片金黄色（森秋幻境的落叶、沙地）、被三选一压暗时，四处取样都落在地面上、色相是金：照旧是三选一。
+        同一片地面上画着够亮的圆环时仍认出竞争界面。"""
+        u, g = self.geo.unit, self.geo
+        ground = np.full((g.h, g.w, 3), (15, 60, 95), np.uint8)  # BGR，色相约 17、亮度 95，和实机压暗后的地面相当
+        for dx in (-1.44, -0.48, 0.48, 1.44):
+            self.assertEqual(chip_select._ring_rarity(ground, g.tx + dx * u, g.ty + 0.834 * u, 0.245 * u), "金")
+        self.assertFalse(chip_select.is_contend_screen(ground, g.tx, g.ty, u))
+        info: dict = {}
+        with mock.patch.object(chip_select, "_ocr_lines", return_value=full_lines(g)):
+            seen = read_chip_select(ground, DB, info=info)
+        self.assertEqual(seen.names, NAMES)
+        self.assertNotIn("contend", info)
+        for x, y in self.contend_rings():
+            cv2.circle(ground, (round(x), round(y)), round(0.245 * u), GOLD, max(2, round(0.06 * u)))
+        self.assertTrue(chip_select.is_contend_screen(ground, g.tx, g.ty, u))
+
+
 # ------------------------------------------------------------------ B. 真样本
+
+GOLD_GROUND = (  # 金黄色地面上的三选一：四处取样里有三处的色相是金
+    "pages/20261017_012808_f000434_chipselect_before_hide_960x540.png",
+    "pages/20261017_012808_f000508_chipselect_shown_again_960x540.png",
+)
 
 SAME = (
     "20261002_020027_chipselect_levelup_star1_hanna.png",  # 3840x2054；第一栏连着左上角的角标，认成「人会员推荐信」
@@ -549,6 +591,20 @@ class FastSampleTest(unittest.TestCase):
                         self.assertTrue(why)
                     else:
                         self.assertSameRead(fast, self.full[name], keys)
+
+
+@unittest.skipUnless(samples.samples_ok(*GOLD_GROUND), samples.samples_reason(*GOLD_GROUND))
+class GoldGroundSampleTest(unittest.TestCase):
+    """C：金黄色地面上的真三选一截图（真的文字识别、圆环取样）：读出三个筹码，不当竞争界面。"""
+
+    def test_gold_ground_is_select(self):
+        for name in GOLD_GROUND:
+            with self.subTest(name=name):
+                info: dict = {}
+                seen = read_chip_select(load(name), DB, info=info)
+                self.assertNotIn("contend", info)
+                self.assertIsNotNone(seen)
+                self.assertTrue(all(n in DB.chips for n in seen.names), seen.names)
 
 
 if __name__ == "__main__":

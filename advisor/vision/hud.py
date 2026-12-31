@@ -489,8 +489,8 @@ def _guess_map(db: DB, lines: list[Line]) -> Hud:
     if not scores:
         return Hud(map_scores=scores, tasks_seen=seen)
 
-    # 这张地图自己的任务读到了几成。魔法学院的 4 条任务全都包含在海选赛运动场里：
-    # 读全魔法学院的任务栏时两者对上的条数相同，靠这个比例分开（海选赛运动场还差一条「裁判艾米」）。
+    # 这张地图自己的任务读到了几成：对上的条数相同时，读全了的那张更可能。魔法学院普通到疯狂的任务全都包含在海选赛
+    # 运动场里，任务表里又另有极限才出现的几条，读到的比例反而低，靠海选赛运动场已结束分开（见下面的 retired）。
     def coverage(name: str) -> float:
         tasks = db.map_tasks.get(name, ())
         return len(hits.get(name, ())) / len(tasks) if tasks else 0.0

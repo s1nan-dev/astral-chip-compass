@@ -949,6 +949,42 @@ def records_between(start, end=None) -> list[dict]:
     return out
 
 
+def records_for_games(games, start, end=None) -> list[dict]:
+    """时刻在 start 到 end 之间（不含 end）、局号在 games 里的记录，以及这些局里三选一的 pick、feedback、source、
+    shown（按三选一编号挂上的，没有局号），按时间顺序。
+
+    对局报告补拼时用来补读读日志起点以前的记录：判断一局有没有给过推荐，以及 since 以后该进报告的内容，不能因为
+    起点从 since、补拼界线或保留期截断就漏掉。start 为 None 或读不了时返回空表。start 按秒向下取整（同 records_between）；
+    end 不含，起点那一段已经由 records_between 读进来了，不会读重。只读 start 所在月份及以后的文件，调用方用
+    KEEP_DAYS 限定往前读的范围。
+    """
+    wanted = {game for game in games if isinstance(game, str) and game}
+    if not wanted:
+        return []
+    lo = _as_datetime(start) if start is not None else None
+    if lo is None:
+        return []
+    lo = lo.replace(microsecond=0)
+    hi = _as_datetime(end) if end is not None else None
+    if hi is not None:
+        hi = hi.replace(microsecond=0)
+    offer_ids: set[str] = set()
+    out = []
+    for record in iter_records(since=lo):
+        when = _as_datetime(record.get("time"))
+        if when is None or when < lo or (hi is not None and when >= hi):
+            continue
+        if record.get("game") in wanted:
+            if record.get("t") == "offer":
+                offer_id = record.get("offer_id")
+                if isinstance(offer_id, str) and offer_id:
+                    offer_ids.add(offer_id)
+            out.append(record)
+        elif record.get("offer_id") in offer_ids:
+            out.append(record)
+    return out
+
+
 def game_count_since_calibration() -> int:
     """自上次校准以来，有按默认推荐的三选一记录的局数（只按筹码方案推荐的局不算：校准只用默认推荐的记录）。"""
     games: set[str] = set()

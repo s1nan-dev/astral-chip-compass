@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -111,6 +113,29 @@ class InitTest(LangTestCase):
             with mock.patch.object(paths, "state_path", return_value=path), \
                     mock.patch.object(lang, "system_language", return_value=lang.HANS):
                 self.assertEqual(lang.init(), lang.HANT)
+
+    def test_storage_checks_registered_before_first_lookup(self):
+        """启动时第一次定设置文件的位置在这里（可能顺带把退回期间存的写回个人目录）：这之前设置、方案两个模块就要登记好
+        内容检查和设置文件的备份规则。另起一个进程，只导入启动时到这一步为止会导入的。"""
+        code = "\n".join((
+            "import json",
+            "from advisor import paths",
+            "from advisor.ui import lang",
+            "seen = []",
+            "def decide():",
+            "    seen.append([sorted(paths._file_checks), sorted(paths._backup_policies)])",
+            "    raise OSError('stop')",
+            "paths._decide = decide",
+            "lang.HANT_ENABLED = True",
+            "lang.init()",
+            "print(json.dumps(seen))",
+        ))
+        root = Path(__file__).resolve().parents[1]
+        done = subprocess.run([sys.executable, "-B", "-c", code], cwd=root, capture_output=True, text=True,
+                              encoding="utf-8", timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        seen = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual(seen, [[sorted((paths.SCHEMES_NAME, paths.STATE_NAME)), [paths.STATE_NAME]]])
 
     def test_state_path_failure_follows_windows(self):
         with mock.patch.object(paths, "state_path", side_effect=OSError("no folder")), \

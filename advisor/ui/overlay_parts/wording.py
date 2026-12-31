@@ -699,9 +699,9 @@ UPDATE_DONE = "拾星助手已更新到 {version}。"
 # 刚换上新版本那一条（UPDATE_DONE）下面列的这一版的主要改动（update_done_text）：换上的正是 UPDATE_NEWS_VERSION 这一版时，
 # UPDATE_NEWS 一条一行、前面加「· 」（UPDATE_NEWS_ITEM），最后一行是 UPDATE_NEWS_SOON（空时不写）；版本号对不上（改了版本号、
 # 列表没跟着改）或者列表是空的，只写 UPDATE_DONE 那一句。发版定号时照这一版的发布说明挑几条短的改这几项（软件维护说明「版本号」）
-UPDATE_NEWS_VERSION = "1.5.0"
-UPDATE_NEWS = ("修复长时间使用时崩溃的问题","樱羽艾玛、二阶堂希罗的推荐优化", "多萝西、吉尔的推荐优化",
-               "修复繁体界面轮次读不出")
+UPDATE_NEWS_VERSION = "1.6.0"
+UPDATE_NEWS = ("修复森秋幻境不显示筹码推荐的问题", "适配魔法学院极限难度、2 个新筹码",
+               "修复已有筹码漏记、误记的问题", "修复导入、分享筹码方案的问题", "修复双开时的几处问题")
 UPDATE_NEWS_ITEM = "· {item}"
 UPDATE_NEWS_SOON = ""  # 即将上线的（例如「即将上线：……」）；这一版不写
 # 刚换上新版本那一条的最后一行（update_done_text，版本号对不对得上 UPDATE_NEWS_VERSION 都写）：从别处下载的人可以到官网的

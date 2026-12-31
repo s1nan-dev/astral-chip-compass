@@ -112,6 +112,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import fnmatch
 import hashlib
 import http.client
 import json
@@ -1086,7 +1087,7 @@ def _corrupt(zip_path: Path, error: Exception) -> UpdateError:
     return UpdateError(ZIP_CORRUPT)
 
 
-def _unpack(zip_path: Path, dest: Path) -> None:
+def _unpack(zip_path: Path, dest: Path) -> dict[str, int]:
     """核对压缩包（_members）以后去掉 ZIP_ROOT 那一层解到 dest（这里新建；每个文件写完刷盘）。出错抛 UpdateError，dest 由
     调用方删。"""
     try:
@@ -1110,6 +1111,7 @@ def _unpack(zip_path: Path, dest: Path) -> None:
                         out.write(chunk)
                     out.flush()
                     _sync(out)
+            return {"/".join(rel): info.file_size for info, rel in members if not info.is_dir()}
         except (zipfile.BadZipFile, zlib.error, EOFError, ValueError) as e:  # CRC 不对、压缩的数据坏了
             raise _corrupt(zip_path, e) from e
         except OSError as e:
@@ -1162,9 +1164,22 @@ def _inside(path: Path, folder: Path) -> bool:
     return os.path.normcase(os.path.abspath(path.parent)) == os.path.normcase(os.path.abspath(folder))
 
 
-def _write_ready(path: Path, release: Release) -> None:
+def _program_file(name: str) -> bool:
+    # 用户数据由换版本程序另行搬移，不以发行包里恰好存在的副本为准。
+    parts = name.split("/")
+    if parts[0].casefold() != paths.APP_SUBDIR.casefold():
+        return True
+    for pattern in paths.USER_DATA_NAMES:
+        prefix = "/".join(parts[1:2 + pattern.count("/")])
+        if fnmatch.fnmatchcase(prefix.casefold(), pattern.casefold()):
+            return False
+    return True
+
+
+def _write_ready(path: Path, release: Release, sizes: dict[str, int]) -> None:
     """写「已备好」记号 ready.json（临时文件、刷盘、再换上，见 advisor/fileio.py）。备好的最后一步。"""
     data = {"format": FORMAT, "version": release.version, "sha256": release.sha256,
+            "files": {name: size for name, size in sizes.items() if _program_file(name)},
             "prepared": datetime.now().isoformat(timespec="seconds")}
     fileio.write_text(path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
 
@@ -1182,7 +1197,7 @@ def _begin(folder: Path) -> Path:
     return part
 
 
-def _finish(part: Path, release: Release, folder: Path, zip_path: Path | None = None) -> None:
+def _finish(part: Path, release: Release, folder: Path, sizes: dict[str, int], zip_path: Path | None = None) -> None:
     """备好的后半（整包、差分两条路共用）：核对 part（update\\new.part，已经拼好、解好）里 app\\ACC.exe 的文件版本号，删掉之前的
     new、part 改名成 new；给了 zip_path（整包）、它又就在 update 里时删掉它；最后写 ready.json。出错抛 UpdateError，part 删掉
     （改名以后才出错的，new 留着，没有 ready.json 就不算备好）。"""
@@ -1200,7 +1215,7 @@ def _finish(part: Path, release: Release, folder: Path, zip_path: Path | None = 
     if zip_path is not None and _inside(zip_path, folder):
         _discard(zip_path)
     try:
-        _write_ready(folder / READY_FILE, release)
+        _write_ready(folder / READY_FILE, release, sizes)
     except OSError as e:
         raise UpdateError(_write_problem(e)) from e
 
@@ -1215,11 +1230,11 @@ def prepare(zip_path: Path, release: Release, root: Path) -> None:
     folder = Path(root) / UPDATE_DIR
     part = _begin(folder)
     try:
-        _unpack(zip_path, part)
+        sizes = _unpack(zip_path, part)
     except BaseException:
         _remove_quietly(part)
         raise
-    _finish(part, release, folder, zip_path)
+    _finish(part, release, folder, sizes, zip_path)
 
 
 # ---------------------------------------------------------------- 只下变了的文件（obtain）
@@ -1395,7 +1410,7 @@ def _delta(release: Release, root: Path, session, progress, stop, phase) -> bool
             raise update_files.DeltaError(f"要取的压缩字节超过整包的 {DELTA_RATIO:.0%}，不如下整包")
         _tell(phase, "prepare", None)
         _flush_tree(part)
-        _finish(part, release, folder)
+        _finish(part, release, folder, {item.path: item.size for item in manifest.files})
         source = _log_source(fetch.used) if fetch.used else "本机文件"
         update_log.note("下载", f"{release.version}：只下变了的文件，来源 {source}，清单 {len(data)} 字节，"
                               f"要取 {meter.total or 0} 字节，实际取 {fetch.bytes} 字节，用时 {_elapsed(started)}")

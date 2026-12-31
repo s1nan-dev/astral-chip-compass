@@ -109,6 +109,21 @@ class SessionContendTest(unittest.TestCase):
         self.assertEqual((ev.kind, ev.select_no), ("advice", 1))
 
 
+class OtherMapTest(unittest.TestCase):
+    """记账自己也核一次地图：当前地图没有会转变的筹码时不给转变方向的推荐，显示着的按看不到收起。"""
+
+    def test_other_map(self):
+        session = Session(DB, Settings(hero="凛", map="森秋幻境"))
+        self.assertIsNone(session.on_contend())
+        self.assertFalse(session.contend_visible)
+        session.settings.map = None
+        self.assertEqual(session.on_contend().kind, "contend")
+        session.settings.map = "森秋幻境"
+        for _ in range(GONE_FRAMES - 1):
+            self.assertIsNone(session.on_contend())
+        self.assertEqual(session.on_contend().kind, "contend_idle")
+
+
 class PipelineContendTest(_FakeReads):
     """识别流程：完整读认出竞争界面（info["contend"]）的帧交给记账。"""
 
@@ -116,9 +131,9 @@ class PipelineContendTest(_FakeReads):
         super().setUp()
         self.contend = False
 
-        def fake_select(img, db, info=None, **kw):
+        def fake_select(img, db, info=None, contend=True, **kw):
             self.log.append("select")
-            if self.contend:
+            if self.contend and contend:
                 if info is not None:
                     info["contend"] = True
                 return None
@@ -164,6 +179,33 @@ class PipelineContendTest(_FakeReads):
         self.assertFalse(self.session.contend_visible)
         events, _ = self.frame(6.3)
         self.assertEqual(self.kinds(events), [])
+
+    def test_other_map_reads_select(self):
+        """当前地图没有会转变的筹码：告诉完整读法不往竞争界面上认，画面照三选一给推荐。地图没认出、就是发放它的地图时照认。"""
+        for map_name, possible in ((None, True), ("异变图书馆", True), ("森秋幻境", False)):
+            with self.subTest(map=map_name):
+                self.session.settings.map = map_name
+                self.assertIs(self.session.contend_possible, possible)
+        self.frame(3.3)  # 认出地图以后的一帧
+        self.contend, self.seen = True, offer(OFFER_A)
+        events, log = self.frame(4.0)
+        self.assertIn("select", log)
+        self.assertEqual(self.kinds(events), ["advice"])
+        self.assertFalse(self.proc.contend_visible)
+
+    def test_map_known_later(self):
+        """地图没认出时按竞争界面给过、画面静止：认出是别的地图以后不再沿用，重新认、照三选一给推荐，转变方向的收起。"""
+        self.session.settings.map = None
+        self.contend, self.seen = True, offer(OFFER_A)
+        self.assertEqual(self.kinds(self.frame(4.0)[0]), ["contend"])
+        self.frame(4.15)
+        self.assertNotIn("select", self.frame(4.3)[1])
+        self.session.settings.map = "森秋幻境"
+        kinds = []
+        for i in range(3, 9):
+            kinds += self.kinds(self.frame(4.0 + 0.15 * i)[0])
+        self.assertEqual(sorted(kinds), ["advice", "contend_idle"])
+        self.assertFalse(self.proc.contend_visible)
 
     def test_after_select_closes(self):
         """三选一关掉、紧接着出现竞争界面：三选一按关掉结算以后（同一帧）才给转变方向的推荐。"""

@@ -876,7 +876,7 @@ class Overlay(QWidget):
         （paths.shown，发行版是 app\\logs\\upload）。在后台线程里调用。"""
         from .. import game_report
 
-        return (self.reporting.enabled(), game_report.pending_count(), app_paths.shown("logs\\upload"))
+        return (self.reporting.enabled(), game_report.pending_count(self.reporting.install()), app_paths.shown("logs\\upload"))
 
     def report_game_over(self, game: str, settled: bool = True) -> None:
         """一局结束、推荐日志记完对局结束以后（reporting.Reporting.game_over）：胜负定了（settled）就在后台拼这一局的报告、
@@ -1278,11 +1278,31 @@ class Overlay(QWidget):
         （late_event）。"""
         self.router.handle(ev)
 
+    def change_client(self) -> None:
+        """新接手的对局尚未送来画面，旧的推荐和纠正入口不能继续用。"""
+        self.hotkeys.busy = ""
+        self.router.latest_seq = 0
+        self.router.handlers.close_live()
+        self.advice.shown_ev = self.advice.last_ev = self.advice.pick = None
+        self.advice.feedback_done = ""
+        self.owned.missed_best = self.owned.missed_offer_id = None
+        self.owned.missed_chip, self.owned.missed_raw = "", []
+        self.notice_model.panel_prompt, self.notice_model.panel_tab = False, None
+        self.notice_model.newgame_why, self.notice_model.gain_why = None, ""
+        self.notice_model.gain_count = self.session.game.unrecorded
+        self._shown_offer = self._scheme_seen = None
+        if self.offers.offer_id != self.offers.picked_offer_id and self.session.select.visible:
+            self.offers.reuse_offer_id = self.offers.offer_id
+        self.message.say(self._waiting_text(), "advice")
+        self.refresh()
+
     def handle_events(self, events) -> None:
         """识别线程一帧发来的一整批事件（Watcher.events）：照先后逐个处理，处理完只刷新一次（窗口没显示、收起的卡片记着
         收起时已在显示的提示时照旧每个事件刷新一次，见 refresh）。
         一个事件处理出错不挡后面的（记进错误记录：交给 sys.excepthook，和界面回调里没接住的异常记在同一处），后面的照常
         处理、最后照常刷新。"""
+        if getattr(events, "client_epoch", None) is not None and events.client_epoch != self.watcher.client_epoch:
+            return
         with self._batch():
             for ev in events:
                 try:
@@ -1473,9 +1493,10 @@ class Overlay(QWidget):
         switched = choice.map is not None or before is not None
         if _scheme_id(choice.used) == scheme_id and not (via and switched):
             return None
-        if before is not None and _scheme_id(before.used) == scheme_id:
+        # 导入、编辑后明确选用的方案要存成下次的选择，下拉框才有临时换回的含义。
+        if not via and before is not None and _scheme_id(before.used) == scheme_id:
             return True if self.revert_school_scheme() else None
-        if choice.map is not None and _scheme_id(choice.saved) == scheme_id:
+        if not via and choice.map is not None and _scheme_id(choice.saved) == scheme_id:
             return True if self.revert_map_scheme() else None
         scheme = store.get(scheme_id) if scheme_id else None
         if scheme_id and (scheme is None or scheme.hero != hero):
@@ -1906,10 +1927,11 @@ class Overlay(QWidget):
         with self.lock:
             self.session.settings.platform = platform
             self.session.save()
-        capture.set_platform(platform)
-        self._trace_user("platform", platform=platform)
         if self.lanes is not None:
             self.lanes.set_platform(platform)
+        else:
+            capture.set_platform(platform)
+        self._trace_user("platform", platform=platform)
         self.dialogs.update_settings_dialog()
 
     def set_ui_lang(self, value) -> None:
@@ -2160,14 +2182,16 @@ class Overlay(QWidget):
                 maybe_missed = missed is not None and (name in missed or any(n not in self.db.chips for n in missed))
                 direct = (self.owned.extra_chip_source(view) is not None and not view.unrecorded
                           and not maybe_missed)
-                added = bool(self.session.add_chip(name, "added", direct=direct))  # 记下来源「补录」，并抵掉一个待补录
+                previous = self.session.game.unrecorded
+                added = bool(self.session.add_chip(name, "added", direct=direct))
+                covered = self.session.game.unrecorded < previous
         self._trace_user("add", chip=name, added=added)
         if added:
             chip = self.db.chips.get(name)
             if chip is None or not chip.granted:
                 self.records.count("supplement")
             notices = self.notice_model
-            if notices.gain_count:
+            if covered and notices.gain_count:
                 notices.gain_count -= 1
             if not notices.gain_count:
                 notices.gain_why = ""

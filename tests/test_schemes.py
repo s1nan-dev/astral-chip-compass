@@ -202,8 +202,8 @@ class CodeTableTest(unittest.TestCase):
         self.assertEqual(len(live), len(set(live)))
         self.assertEqual(self.cat.gone, {})
         # 能标档位的筹码：92 张现役筹码里，地图直接发放的 6 张不能标（龙宫游乐园 4 张，电击枪、原初意识 10-15 起
-        # 也改成只靠畸变发放），88 → 86
-        self.assertEqual(len(self.cat.markable), 86)
+        # 也改成只靠畸变发放），88 → 86；魔法学院加了甜点旗帜、剑盾挂坠，86 → 88
+        self.assertEqual(len(self.cat.markable), 88)
 
     def test_codes_never_change(self):
         """编号只增不改：1～89 永远对应最初的那个筹码（改名后最初的名称在 old_names 里）。"""
@@ -859,7 +859,7 @@ class RoundTripTest(_Chips, unittest.TestCase):
             self.assertEqual(item.name, s.name)
         marker = "ACC3-" if "ACC3-" in short else "ACC2-"
         code = short.split(marker, 1)[1]
-        self.assertLessEqual(len(code), 117, short)  # 能标的筹码全部必选时最长（顺位的排列最多；带地图的另算）
+        self.assertLessEqual(len(code), 123, short)  # 能标的筹码全部必选时最长（顺位的排列最多；带地图的另算）
         return text, short
 
     def test_copies_of_default(self):
@@ -904,7 +904,7 @@ class RoundTripTest(_Chips, unittest.TestCase):
 
     def test_extremes(self):
         """极端组合两种格式往返（含顺位）：全部必选（从大编号往小排）、全部不选、全标、只标通用或地图专属、同一流派四档都有、
-        方案外流派只有不选、空方案。全部必选最长（编码 117 个字符），全标 90 个。"""
+        方案外流派只有不选、空方案。全部必选最长（编码 123 个字符），全标 94 个。"""
         markable = self.cat.sort_chips(self.cat.markable)
         h = self.heal
         cases = {
@@ -923,7 +923,7 @@ class RoundTripTest(_Chips, unittest.TestCase):
                 s = S.Scheme(hero="米米", name=label, tiers=marks)
                 _, short = self.assert_round_trip(s)
                 lengths[label] = len(short.split("ACC2-", 1)[1])
-        self.assertEqual((lengths["全部必选"], lengths["全标"]), (117, 90))
+        self.assertEqual((lengths["全部必选"], lengths["全标"]), (123, 94))
 
     def test_maps_round_trip(self):
         """打开写的开关时，带地图的方案两种格式往返内容完全相同（含地图）；没标地图的照写第 2 版。"""
@@ -1203,10 +1203,55 @@ class ParseTest(unittest.TestCase):
                 self.assertLess(best, 0.5)
         result = S.parse_share(garbage, self.cat)
         self.assertTrue(result.text_cut)
-        self.assertTrue(all(self.kinds(i) == [S.PROBLEM_UNKNOWN_NAMES] or i.scheme is not None for i in result.items))
+        self.assertTrue(all(i.scheme is not None or S.PROBLEM_TRUNCATED in self.kinds(i)
+                            or self.kinds(i) == [S.PROBLEM_UNKNOWN_NAMES] for i in result.items))
         self.assertTrue(any(self.kinds(i) == [S.PROBLEM_UNKNOWN_NAMES] for i in result.items))  # 乱码确实走到了模糊匹配
         too_many = "【多】筹码方案 v2｜芬妮｜推荐：" + "、".join(["缓冲盾牌"] * 201)
         self.assertEqual(self.kinds(S.parse_share(too_many, self.cat).items[0]), [S.PROBLEM_BAD_TEXT])
+
+    def test_paste_cut_last_scheme(self):
+        """粘贴超过 2 万字时，在截断点之前完整结束的最后一套照常导入；在筹码名中间、地图段之前、短字符串的编码中间
+        被截断的最后一套记 PROBLEM_TRUNCATED、不导入。"""
+        base = S.to_text(S.Scheme(hero="芬妮", name="甲", tiers={"缓冲盾牌": "core"}))
+        # 截断点正好落在换行上（换行在截断点之前）：最后一套完整
+        for line in (S.to_text(S.Scheme(hero="芬妮", name="乙", tiers={"缓冲盾牌": "core"}, maps=("魔法学院",))), SHORT_HEAL):
+            with self.subTest(line=line[:10]):
+                pad = "x" * (S.PASTE_MAX_CHARS - len(base) - 1 - len(line) - 1)
+                paste = pad + base + "\n" + line + "\n" + "噪声"
+                result = S.parse_share(paste, self.cat)
+                self.assertTrue(result.text_cut)
+                self.assertEqual(len(result.items), 2)
+                self.assertEqual(self.kinds(result.items[0]), [])
+                self.assertEqual(self.kinds(result.items[1]), [])
+                self.assertIsNotNone(result.items[1].scheme)
+        second = S.to_text(S.Scheme(hero="芬妮", name="乙", tiers={"缓冲盾牌": "core", "医疗箱-完备治疗": "core"},
+                                     maps=("魔法学院",)))
+        cut_in_name = second.index("医疗箱") + 2
+        cut_before_maps = second.index("｜地图")
+        for label, idx in (("筹码名中间", cut_in_name), ("地图段之前", cut_before_maps)):
+            with self.subTest(label=label):
+                pad = "x" * (S.PASTE_MAX_CHARS - len(base) - 1 - idx)
+                paste = pad + base + "\n" + second
+                self.assertGreater(len(paste), S.PASTE_MAX_CHARS)
+                result = S.parse_share(paste, self.cat)
+                self.assertTrue(result.text_cut)
+                self.assertEqual(len(result.items), 2)
+                self.assertIsNotNone(result.items[0].scheme)
+                last = result.items[1]
+                self.assertIsNone(last.scheme)
+                self.assertEqual(self.kinds(last), [S.PROBLEM_TRUNCATED])  # 半截的筹码名不另报「未能识别」
+                self.assertTrue(next(p for p in last.problems if p.kind == S.PROBLEM_TRUNCATED).fatal)
+        short = SHORT_HEAL.replace("治愈坦克", "乙")
+        idx = short.index("CA2-") + 8
+        pad = "x" * (S.PASTE_MAX_CHARS - len(base) - 1 - idx)
+        paste = pad + base + "\n" + short
+        self.assertGreater(len(paste), S.PASTE_MAX_CHARS)
+        result = S.parse_share(paste, self.cat)
+        self.assertTrue(result.text_cut)
+        self.assertEqual(len(result.items), 2)
+        self.assertIsNotNone(result.items[0].scheme)
+        self.assertIsNone(result.items[1].scheme)
+        self.assertIn(S.PROBLEM_TRUNCATED, self.kinds(result.items[1]))
 
     def _timed(self, text: str) -> float:
         """解析一次用的 CPU 时间（这个线程的）：解析是单线程的纯计算，CPU 时间就是它本身的开销；不用墙上时间，免得并行跑

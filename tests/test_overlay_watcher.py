@@ -68,6 +68,21 @@ class FakeSource:
 class WatcherTest(unittest.TestCase):
     """后台线程：按热键要求的那一帧识别完，发 capture_done（画面没变、Session 不发事件时界面靠它收起「正在识别…」）。"""
 
+    def test_switch_rejects_inflight_reading(self):
+        db = load_db()
+        session = OverlaySession(db, UiSettings())
+        lock = threading.Lock()
+        watcher = Watcher(db, session, lock, manual=True, source=FakeSource())
+        old = watcher_mod._FrameLock(watcher, watcher.client_epoch)
+        with lock:
+            watcher.change_client()
+        with self.assertRaises(watcher_mod._OldFrame), old:
+            session.set_hero("芬妮")
+        self.assertFalse(session.game.hero_locked)
+        with watcher_mod._FrameLock(watcher, watcher.client_epoch):
+            session.set_hero("凛")
+        self.assertTrue(session.game.hero_locked)
+
     def test_capture_done_without_events(self):
         db = load_db()
         session = OverlaySession(db, UiSettings(hero="凛"))
@@ -533,6 +548,45 @@ class WatcherCaptureTest(unittest.TestCase):
             with self.subTest(minimized=minimized):
                 status, recog, logged = self.watch_once(FakeSource([capture.WindowGone(minimized=minimized)]))
                 self.assertEqual((status, recog, logged), ([text], [], []))
+
+    def test_window_gone_emits_capture_done(self):
+        """按热键要求的那一帧取帧时窗口最小化（WindowGone）：照样告诉界面这一帧完了（收起「正在识别…」）；
+        不是按热键要求的那一帧不发。"""
+        from advisor.vision import capture
+
+        done = []
+        source = FakeSource([capture.WindowGone(minimized=True)])
+        with mock.patch("advisor.vision.pipeline.FrameProcessor", SameScreen):
+            watcher = Watcher(self.db, self.session, threading.Lock(), manual=True, source=source)
+            watcher.capture_done.connect(lambda: done.append(1))
+            watcher.start()
+            try:
+                watcher.trigger()
+                end = time.monotonic() + 3
+                while not done and time.monotonic() < end:
+                    APP.processEvents()
+                    time.sleep(0.02)
+            finally:
+                watcher.stop()
+            APP.processEvents()
+        self.assertEqual(done, [1])
+
+        done, status = [], []
+        source = FakeSource([capture.WindowGone(minimized=True)])
+        with mock.patch("advisor.vision.pipeline.FrameProcessor", SameScreen):
+            watcher = Watcher(self.db, self.session, threading.Lock(), manual=False, source=source)
+            watcher.capture_done.connect(lambda: done.append(1))
+            watcher.status.connect(status.append)
+            watcher.start()
+            try:
+                end = time.monotonic() + 3
+                while not status and time.monotonic() < end:
+                    APP.processEvents()
+                    time.sleep(0.02)
+            finally:
+                watcher.stop()
+            APP.processEvents()
+        self.assertEqual(done, [])
 
     def test_other_runtime_error_is_capture_error(self):
         """别的 RuntimeError（不是截取那边约定的两种，例如库自己抛的）：不原样显示，按截取出错提示固定的中文；原文只进错误

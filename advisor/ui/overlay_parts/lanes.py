@@ -97,6 +97,9 @@ class Lanes:
         self._primary = Lane(window=primary, session=primary_session, watcher=None,
                              platform=STEAM if platform == BOTH else None, primary=True)
         self._secondary: Lane | None = None
+        self._client = STEAM if platform == BOTH else platform
+        self._parked = {}
+        self._main_log = STEAM
         self._hotkey_wants: dict[int, bool] = {}
         self._pending: Lane | None = None
         self._pending_after: Lane | None = None
@@ -125,6 +128,8 @@ class Lanes:
     def wire_primary(self) -> None:
         """第一张的接线（原来在 main() 里对一张悬浮窗做的那一套）。"""
         self._primary.window.lanes = self
+        if self._client == TAPTAP:
+            self._primary.window.services = self._lane_services()
         self._wire_lane(self._primary)
 
     def _wire_lane(self, lane: Lane) -> None:
@@ -207,13 +212,10 @@ class Lanes:
 
         return OverlaySession(self.db, lane_settings(self.shared_settings, TAPTAP), self.state_file)
 
-    def _lane_services(self):
-        """第二张悬浮窗用的 services：推荐日志换成 TapTap 那条线（logbook.lane(TAPTAP)）。
-
-        取不到线时（没有推荐日志模块、模块没有 lane、取的时候出错）推荐日志为 None：第二张不记推荐日志、不问未选择首推
-        的原因，和没有推荐日志时一样。不能退回模块本身：那是第一张的线，两个游戏的三选一交替记进去会被当成新的一局。"""
-        if self.services is None:
-            return None
+    def _lane_services(self, client=TAPTAP):
+        """每个客户端沿用自己的推荐日志。取不到另一条线时不能退回共用同一条，否则会把交替出现的三选一当成新局。"""
+        if self.services is None or client == self._main_log:
+            return self.services
         from dataclasses import replace
 
         line = None
@@ -222,7 +224,7 @@ class Lanes:
             lane = getattr(logbook, "lane", None)
             if callable(lane):
                 try:
-                    line = lane(TAPTAP)
+                    line = lane(client)
                 except Exception:  # noqa: BLE001  取不到这条线时第二张照常显示，只是不记推荐日志
                     log_error("第二张悬浮窗的推荐日志取不到（这一张不记推荐日志，拾星助手仍在运行）",
                               traceback.format_exc(), append=True)
@@ -253,6 +255,10 @@ class Lanes:
         lane = Lane(window=window, session=session, watcher=None, platform=TAPTAP, primary=False)
         lane.recorder = getattr(session.eventlog, "recorder", None)
         self._secondary = lane
+        if TAPTAP in self._parked:
+            with self.lock:
+                self._restore_game(lane, TAPTAP)
+            window.change_client()
         self._wire_lane(lane)
         if self._primary.window._assets_blocked():
             lane.watcher.set_paused("assets", True)
@@ -265,7 +271,7 @@ class Lanes:
         self.update_lane_tags()
         return lane
 
-    def remove_secondary(self) -> bool:
+    def remove_secondary(self, *, keep_game=False) -> bool:
         """收掉 TapTap 那张：停识别线程、存它自己那四项、关识别记录、藏起窗口。"""
         lane, self._secondary = self._secondary, None
         if lane is None:
@@ -283,6 +289,10 @@ class Lanes:
             self._save_lane(lane, "换回一张悬浮窗时没有存上第二张的设置")
         except Exception:  # noqa: BLE001
             log_error("换回一张悬浮窗时没有存上第二张的设置", traceback.format_exc(), append=True)
+        if keep_game:
+            with self.lock:
+                lane.watcher.change_client()
+                self._park_game(lane, TAPTAP)
         if lane.recorder is not None:
             try:
                 lane.recorder.close()
@@ -313,18 +323,54 @@ class Lanes:
             else:
                 lane.window.set_lane_tag("")
 
+    def _park_game(self, lane, client) -> None:
+        """保留对局本身。空会话没有确认过角色，接不到对局时须重新识别。"""
+        from .app import OverlaySession, UiSettings
+        from .records import OfferLog
+
+        session = OverlaySession(self.db, UiSettings())
+        offers = OfferLog(None)
+        lane.session.exchange_game(session)
+        lane.window.offers.exchange_game(offers)
+        self._parked[client] = session, offers
+
+    def _restore_game(self, lane, client) -> None:
+        saved = self._parked.pop(client, None)
+        if saved is not None:
+            session, offers = saved
+            lane.session.exchange_game(session)
+            lane.window.offers.exchange_game(offers)
+
     def set_platform(self, value) -> None:
-        """游戏平台改成 value（None / STEAM / TAPTAP / BOTH）：同时识别时加第二张，否则收掉。第一张只换端，不重建。"""
+        """窗口和共享设置保持不变。切换客户端时，先收好各自的账再给新的画面记账。"""
+        from ...vision import capture
+
+        lane = self._primary
+        if self._client is None:
+            self._client = capture.found_platform() or STEAM
+            self._main_log = self._client
+        target = STEAM if value == BOTH else value or self._client
+        changing = target != self._client
+        self._clear_pending()
+        if value != BOTH:
+            self.remove_secondary(keep_game=True)
+        lane.platform = STEAM if value == BOTH else None
+        with self.lock:
+            capture.set_platform(value)
+            if changing:
+                self._park_game(lane, self._client)
+                self._restore_game(lane, target)
+                self._client = target
+                lane.window.services = self._lane_services(target)
+                lane.session.save()
+            lane.watcher.set_platform(lane.platform)
+            if changing:
+                lane.watcher.change_client()
+        if changing:
+            lane.window.change_client()
+        lane.window.probe = self._probe(lane)
         if value == BOTH:
-            self._primary.platform = STEAM
-            self._primary.watcher.set_platform(STEAM)
-            self._primary.window.probe = self._probe(self._primary)
             self.add_secondary()
-        else:
-            self.remove_secondary()
-            self._primary.platform = None
-            self._primary.watcher.set_platform(None)
-            self._primary.window.probe = self._probe(self._primary)
 
     # ------------------------------------------------------------ 窗口层次
 

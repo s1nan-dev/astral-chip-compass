@@ -269,6 +269,18 @@ class SessionTest(_Case):
 
 
 class BackupLockedTest(_Case):
+    def test_opt_out_waits_for_safe_backup(self):
+        self.save_now("凛")
+        self.save_now("芬妮")
+        settings = Settings(hero="邦妮", report_enabled=False)
+        with locked(self.bak):
+            self.assertFalse(settings.save(self.path))
+        self.assertTrue(wait_for(lambda: self.writer.pending() == []))
+        self.assertFalse(Settings.load(self.path).report_enabled)
+        self.path.write_bytes(b"{")
+        restored = Settings.load(self.path)
+        self.assertEqual((restored.report_enabled, restored.hero), (False, "芬妮"))
+
     def test_bak_locked_does_not_stall(self):
         """只有 .bak 被占用（设置文件本身能写）：save 当场写好、很快返回，不在 .bak 那一步等；.bak 由后台补成换下来的那一版。"""
         self.save_now("凛")

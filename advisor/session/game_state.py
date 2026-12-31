@@ -148,6 +148,11 @@ class GameState:
     _outside_seen: bool = False
     _panel_wait: float | None = None
     _last_panel: tuple | None = None  # 上一次发 panel_read 时的（已有筹码, 认不出的格数, 第几页, 这一页认出的筹码）
+    # 上一次发 panel_read 以后面板从什么时候起看不到（Session 的时钟；看到面板时清掉）
+    _last_panel_gone: float | None = None
+    # 面板看不到 session.panel.RESUME_TURN_S 秒以上以后又看到了（关过又打开）：下一次读数即使和 _last_panel 一样也照面板
+    # 改正，处理过就清掉；看不到不足这么久的当翻页动画那几帧，不设。见 session.panel.read_panel
+    _last_panel_reopened: bool = False
     # 连着几帧读成「只有一页」（数到 panel.ONLY_FRAMES 为止）：记着的不少于一页、或者 _paged 时要连着这么多帧才按只有一页
     # 改，见 session.panel.read_panel；读到别的页、看不清、把握不够、队友的页签、面板关了都从 0 数起
     _only_frames: int = 0

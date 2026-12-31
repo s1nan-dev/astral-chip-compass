@@ -55,6 +55,14 @@ CONTEND_RING_DX_U = (-1.44, -0.48, 0.48, 1.44)
 CONTEND_RING_BELOW_TITLE_U = 0.834
 CONTEND_RING_RADIUS_U = 0.245
 CONTEND_RINGS_MIN = 3
+# 圆环取样点的亮度（HSV 的 V）至少要这么高才算竞争界面的金色圆环。三选一打开时棋盘被压暗，金黄色的地面（森秋幻境的落叶、沙地）
+# 落在这四处照样读成金色，但亮度不到 100；竞争界面的圆环画在压暗的那一层上面，亮度在 227 以上
+CONTEND_RING_VAL_MIN = 160
+# 金色圆环外面还有一圈黑边：在这个半径（单位 U）上按同样的角度取点，亮度低于 CONTEND_RIM_VAL_MAX 的至少 CONTEND_RIM_MIN 个。
+# 三选一刚弹出、棋盘还没压暗的那一两帧，金黄的地面也够亮，靠黑边分开：地面上 8 个点里最多 2 个暗，竞争界面的圆环不少于 6 个
+CONTEND_RIM_RADIUS_U = 0.305
+CONTEND_RIM_VAL_MAX = 110
+CONTEND_RIM_MIN = 4
 # 快读法（chip_select.read_chip_select_fast）按位置裁几小块直接认字，下面几处的位置量自 samples 里 46 张三选一截图
 # （3840x2054、2560x1057、2397x1798、2000x1087）完整读法的检测框：
 # 刷新按钮贴着画面右边：「刷新」两字的中心离右边 80~84 个界面单位（41 张有按钮的，几种窗口比例都一样），在标题中心以下

@@ -6,7 +6,8 @@ context.reroll_keep），剩余刷新比这多出来的部分现在用掉不算�
 满意为止递推（reroll_chain），代价为 0；没有多出来的时只算刷新一次、按公式扣代价（reroll_cost）。本次之后预计没有筹码
 三选一是留下 0 次的特例。刷新次数没读出来、按默认值补的（可能的最多次数）时不按多出来的算：之后还有三选一就只算刷新
 一次、按公式扣代价，之后没有三选一时照样连着刷。地图待识别时每张候选地图分别算后再平均。
-自己的方案按档位比（reroll_view：刷新后最好一张的级数分布、刷出排在前面的筹码的概率），档位的级数见 scheme_rank。
+自己的方案按档位比（reroll_view：刷新后最好一张的级数分布、刷出排在前面的筹码的概率），档位的级数见 scheme_rank；
+刷新池里的筹码按这个局面下的有效档位算（Scorer.effective_level，收入降档的按低一档，和眼前的候选同一个口径）。
 """
 from __future__ import annotations
 
@@ -213,11 +214,11 @@ def _all_prob(left, general, ok) -> float:
 
 
 def reroll_levels(sc: Scorer, offer) -> list[list[float]]:
-    """只刷新一次时，新的三个候选里最好一张的级数（Scorer.level）分布，各候选地图分别算：每张地图一个列表，
-    第 L 项是最好一张为 L 级的概率（L = 0～4，合计 1）。"""
+    """只刷新一次时，新的三个候选里最好一张的级数（Scorer.effective_level：收入降档的按低一档）分布，各候选地图分别算：
+    每张地图一个列表，第 L 项是最好一张为 L 级的概率（L = 0～4，合计 1）。"""
     out = []
     for left, general, value in reroll_dists(sc, offer):
-        level = {n: sc.level(n) for n in value}
+        level = {n: sc.effective_level(n) for n in value}
         cdf = [_all_prob(left, general, lambda n, top=top: level.get(n, UNMARKED_LEVEL) <= top)
                for top in range(5)]
         out.append([cdf[0]] + [max(0.0, cdf[k] - cdf[k - 1]) for k in range(1, 5)])
@@ -225,8 +226,9 @@ def reroll_levels(sc: Scorer, offer) -> list[list[float]]:
 
 
 def chance_before(sc: Scorer, offer, total: float, chain: int) -> float:
-    """刷新后出现排在一张未标记候选（总分 total）前面的筹码的概率（RerollView.p_before）：标了必选、推荐、可选的，
-    或未标记、总分高于 total 的（按 tie_key 比）。各候选地图分别算后平均；连续刷新时为最多 chain 次之内出现的概率。"""
+    """刷新后出现排在一张未标记候选（总分 total）前面的筹码的概率（RerollView.p_before）：标了必选、推荐、可选的，或
+    未标记、总分高于 total 的（按 tie_key 比）；标了推荐、可选但收入降档的按低一档算（Scorer.effective_level，降成未标记
+    的按总分比）。各候选地图分别算后平均；连续刷新时为最多 chain 次之内出现的概率。"""
     dists = reroll_dists(sc, offer)
     if not dists:
         return 0.0
@@ -234,7 +236,7 @@ def chance_before(sc: Scorer, offer, total: float, chain: int) -> float:
     out = 0.0
     for left, general, value in dists:
         def behind(n: str) -> bool:
-            lv = sc.level(n)
+            lv = sc.effective_level(n)
             return lv <= 0 or lv == UNMARKED_LEVEL and tie_key(value.get(n, 0.0)) <= line
         p = 1 - _all_prob(left, general, behind)
         out += p if chain == 1 else 1 - (1 - p) ** chain

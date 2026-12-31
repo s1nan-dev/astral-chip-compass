@@ -1469,9 +1469,9 @@ class PrepareTest(unittest.TestCase):
         real = update._write_ready
         seen = []
 
-        def write_ready(path, release):
+        def write_ready(path, release, sizes):
             seen.append(sorted(p.name for p in self.folder.iterdir()))
-            real(path, release)
+            real(path, release, sizes)
 
         with mock.patch.object(update, "_write_ready", side_effect=write_ready):
             self.prepare()

@@ -1551,7 +1551,9 @@ class SchemeWordingTest(unittest.TestCase):
             s["ALL_HEROES"], s["SELECT_ALL"], *s["FORMAT_OPTION"].values(), s["COPY"],
             s["COPIED"].format(n=2, format=s["FORMAT_NAME"]["short"]), readable, result,
             s["PROBLEM_LINE"].format(index="N", name="名称", text=""), s["PROBLEM_TEXT"]["bad_code"],
+            s["PROBLEM_TEXT"][schemes.PROBLEM_TRUNCATED],
             s["IMPORT"].format(n="N"), s["IMPORTED"].format(name="标记充能", hero="凛"), s["CLEAR"],
+            s["IMPORT_SAVE_FAILED"].format(n=2), s["RETRY_SAVE"],
             s["USE"], s["USED_NOW"], s["USED_LATER"].format(hero="凛"),
         ), readme)
 

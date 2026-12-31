@@ -62,6 +62,8 @@ TABLE = {
                         "资料日期\n发上去以后先不公开，到作业站网页上点「公开」后才会出现在方案列表里\n"
                         "第一次发要先登录作业站：在浏览器里核对短码、点「允许」，拾星助手不经手密码"),
     "IMPORT_NOTE": "导入后新建为我的方案，不覆盖已有的；同名时名称后加「（2）」",
+    "IMPORT_SAVE_FAILED": "这 {n} 套方案未能保存到方案文件（磁盘可能已满或文件被占用），只在关闭程序前有效；请点击「重试保存」。",
+    "RETRY_SAVE": "重试保存",
     "SHARE_NOTE": "短字符串只是把方案内容编码压缩成一串字符，便于复制，不是保密手段：任何装了拾星助手的人都能导入并看到内容。",
     "CLOSE": "关闭",
 }
@@ -77,6 +79,7 @@ TABLE_PROBLEMS = {
     "字符串不完整或被改动（校验不符），无法导入；请粘贴完整的一串",
     "方案文字格式不正确，无法导入；请粘贴完整的一段",
     "这一套来自更新版本的拾星助手，当前版本无法导入",
+    "粘贴内容太长，这一套被截断了，无法导入；请分次粘贴",
     "N 个筹码不在当前版本的资料库中（可能来自更新版本的拾星助手），已忽略",
     "已忽略已移除的筹码：X",
     "未能识别的筹码名：X（已忽略）",
@@ -816,6 +819,68 @@ class ImportTest(_Base):
         again.restore(win.state())
         self.assertEqual(again.imported_rows(), win.imported_rows())
         self.assertEqual([note.text() for _, _, note in done_rows(again)], ["悬浮窗已改用这套方案", "这套方案已被删除"])
+
+    def test_save_failure_keeps_paste_and_retries(self):
+        """方案写不进文件（磁盘满）：不清空粘贴框，识别结果区用警告色写明只在关闭程序前有效，有「重试保存」；重试只再存
+        一次、不重复新建方案，重试成功后变成正常的已导入。"""
+        st = self.store()
+        win = self.window(st)
+        got = []
+        win.schemes_imported.connect(got.append)
+        texts = [S.to_short(self.scheme(name="甲"), self.cat), S.to_short(self.scheme(hero="凛", name="乙"), self.cat)]
+        text = "\n".join(texts)
+        win.paste.setPlainText(text)
+        win.recognize()
+        with mock.patch.object(S.fileio, "write_bytes", side_effect=OSError("磁盘已满")):
+            added = win.import_schemes()
+            self.assertEqual(len(added), 2)
+            self.assertFalse(st.saved)
+            self.assertEqual(win.paste.toPlainText(), text)
+            self.assertFalse(win.save_box.isHidden())
+            self.assertEqual(win.save_warn.text(), W.IMPORT_SAVE_FAILED.format(n=2))
+            self.assertEqual(win.save_warn.objectName(), "warnText")
+            self.assertFalse(win.retry_save_btn.isHidden())
+            self.assertEqual(win.retry_save_btn.text(), W.RETRY_SAVE)
+            self.assertEqual(len(st.schemes()), 2)
+            self.assertEqual(got, [["芬妮", "凛"]])
+            self.assertFalse(win.import_btn.isEnabled())  # 不能重复新建
+            self.assertEqual(win.import_schemes(), [])
+            self.assertFalse(win.retry_save())  # 还是写不进：留在警告状态
+            self.assertFalse(win.save_box.isHidden())
+            self.assertEqual(len(st.schemes()), 2)
+            win.paste.setPlainText(text + "\n")  # 改了粘贴框：警告和「重试保存」照旧留着，不能再导入一份
+            win.recognize()
+            self.assertFalse(win.save_box.isHidden())
+            self.assertFalse(win.import_btn.isEnabled())
+            self.assertEqual(win.import_schemes(), [])
+            self.assertEqual(len(st.schemes()), 2)
+        self.assertTrue(win.retry_save())
+        self.assertTrue(st.saved)
+        self.assertTrue(win.save_box.isHidden())
+        self.assertEqual(win.paste.toPlainText(), "")
+        self.assertEqual(len(st.schemes()), 2)
+        self.assertEqual([s.name for s in st.schemes()], ["甲", "乙"])
+        self.assertEqual(win.result_lines, [("ok", W.IMPORTED.format(name="甲", hero="芬妮")),
+                                            ("ok", W.IMPORTED.format(name="乙", hero="凛"))])
+        self.assertEqual(got, [["芬妮", "凛"]])  # 重试不重复发
+        self.assertFalse(win.import_btn.isEnabled())  # 粘贴框清空后没有可导入的
+
+    def test_cut_last_scheme_not_imported(self):
+        """粘贴超过 2 万字、最后一套被截断：界面上这一套写明「粘贴内容太长，这一套被截断了」、不导入；前面完整的照常导入。"""
+        base = S.to_short(self.scheme(name="甲"), self.cat)
+        second = S.to_short(self.scheme(hero="凛", name="乙"), self.cat)
+        idx = second.index("ACC2-") + 9
+        pad = "x" * (S.PASTE_MAX_CHARS - len(base) - 1 - idx)
+        paste = pad + base + "\n" + second
+        self.assertGreater(len(paste), S.PASTE_MAX_CHARS)
+        win = self.window(self.store())
+        win.paste.setPlainText(paste)
+        result = win.recognize()
+        self.assertEqual(len(result.schemes), 1)
+        self.assertIn(("warn", "⚠ 第 2 套（乙）：粘贴内容太长，这一套被截断了，无法导入；请分次粘贴"), win.result_lines)
+        self.assertEqual(win.result_lines[-1], ("warn", W.TEXT_CUT))
+        self.assertEqual(win.import_btn.text(), "导入 1 套为我的方案")
+        self.assertEqual([s.name for s in win.import_schemes()], ["甲"])
 
     def test_many_imported_rows_scroll(self):
         """一次导入很多套（50 套）：每套一行、各自一个按钮，行多了在识别结果区里上下滚动，窗口最矮的高度不跟着变高。"""

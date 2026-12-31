@@ -240,6 +240,31 @@ def script(test: Flow) -> tuple:
 
 
 class OutsideLockTest(Flow):
+    def test_advice_recovers_on_next_retry(self):
+        offer = frame(OFFER_FENNI)
+        with mock.patch.object(selection.time, "monotonic", return_value=50.0) as clock:
+            with mock.patch.object(selection, "advise", side_effect=RuntimeError("短暂失败")):
+                with self.assertRaises(RuntimeError):
+                    self.session.on_frame(offer)
+            self.assertIsNone(self.session.on_frame(offer))
+            clock.return_value += 1
+            self.assertEqual(self.session.on_frame(offer).kind, "advice")
+            self.assertIsNone(self.session.on_frame(offer))
+
+    def test_advice_error_retries_and_manual_recompute(self):
+        offer = frame(OFFER_FENNI)
+        s = self.session
+        with mock.patch.object(selection, "advise", side_effect=RuntimeError("短暂失败")) as calc, \
+                mock.patch.object(selection.time, "monotonic", return_value=100.0) as clock:
+            with self.assertRaises(RuntimeError):
+                s.on_frame(offer)
+            for t in (100.1, 101, 102, 103, 110, 120):
+                clock.return_value = t
+                self.assertIsNone(s.on_frame(offer))
+            self.assertEqual(calc.call_count, 3)
+        self.assertEqual(s.recompute().kind, "advice")
+        self.assertIsNone(s.on_frame(offer))
+
     def test_lock_free_while_computing(self):
         """识别线程算推荐时锁是放开的：界面线程马上拿到锁、取得到一份完整的快照；放行后照常给出推荐。
         界面线程在锁里自己重算时照旧持着锁算。"""
@@ -607,6 +632,8 @@ class HintsTest(Flow):
         "contend": lambda s, seen: s.contend_visible,
         # 要读线索数（当前地图有按线索发放、还没记下的筹码，见 tests/test_clues.py）
         "wants_clues": lambda s, seen: s.wants_clues,
+        # 当前地图会不会出现选转变方向的竞争界面（见 tests/test_contend.py 的 test_other_map_reads_select）
+        "contend_possible": lambda s, seen: s.contend_possible,
     }
 
     def assert_matches(self, session, seen=None):

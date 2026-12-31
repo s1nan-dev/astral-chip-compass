@@ -176,10 +176,10 @@ def judge_source(rows, fixed, probabilities, left: str | None, star: int, star_r
     return star, "task", tier
 
 
-def _compute(db, names: tuple, rarity, state, up, plan, known: dict, stage: list, learned: list) -> tuple:
+def _compute(db, names: tuple, rarity, state, up, plan, known: dict, learned: list) -> tuple:
     """算一帧的推荐（见 SelectTracker._advise），返回（局面, Advice）。只用传进来的输入，不读写记账：识别线程放开锁以后在
     这里算。up：星数拿不准时高一星的局面（不用算时为 None）；known：已经算过的（局面 → 按默认推荐的首推）；
-    stage[0] 在当前星数的那一份算好后置 1；learned 收下这次新算出的按默认推荐的首推（局面, 首推）。"""
+    learned 收下这次新算出的按默认推荐的首推（局面, 首推）。"""
     # 用默认推荐时不传 scheme
     by_plan = {"scheme": plan} if plan is not None else {}
     # 这一帧的几次推荐（当前星数、星数拿不准时按高一星、按方案计算时对照的默认推荐）共用同一份资料库和一帧的分布缓存：
@@ -187,7 +187,6 @@ def _compute(db, names: tuple, rarity, state, up, plan, known: dict, stage: list
     # 跨线程、跨帧共用（见 engine.context.Cache）
     frame = Cache()
     advice = advise(db, state, list(names), rarity=rarity, cache=frame, **by_plan)
-    stage[0] = 1
     if plan is None:
         learned.append((state, advice.best))
     if up is not None:
@@ -216,7 +215,7 @@ class SelectTracker:
               "_offer_rerolls", "_team_select", "_last_probs", "_shown", "_hold", "_select_up", "_star_check",
               "_selected_logged", "_offer_frame", "_plan_used", "_runs", "_memo", "_select_no", "_offer_most",
               "_zero_unread", "_most_game", "_hidden", "_told", "_unread", "_noted", "_fresh_prior", "_source_by",
-              "_unadvised")
+              "_unadvised", "_candidate_map", "_failed_advice")
     __slots__ = ("session", *FIELDS)
 
     def __init__(self, session):
@@ -226,6 +225,8 @@ class SelectTracker:
         # 三选一的去重键：局面没变就不重复给推荐（推荐、请选择角色、无法识别、正在刷新各一种写法，见 frame）。
         # 只在这里的几个方法里清空（resend、close）：别处改了局面，键里的局面自然就不同
         self._last_key = None
+        self._candidate_map = None
+        self._failed_advice = None
         self._last_names: tuple | None = None
         self._last_raw: list[str] = []
         self._selected: str | None = None
@@ -362,11 +363,28 @@ class SelectTracker:
         seen = self._offer_frame
         if seen is None or not self._visible or self.holding:
             return None
+        self._failed_advice = None
         gone, hidden = self._gone, self._hidden
         ev = self.frame(seen)
         if self._visible:
             self._gone, self._hidden = gone, hidden
         return ev
+
+    def _map_evidence(self) -> tuple:
+        s, g = self.session.settings, self.session.game
+        return s.map, s.map_source, s.map_confidence, tuple(g.map_candidates), g.map_ask, g._chip_vote
+
+    def correcting(self) -> None:
+        """只有当前这组候选自己的推断可以撤回，别处确认过的地图仍按原来的依据。"""
+        s, g = self.session.settings, self.session.game
+        change = self._candidate_map
+        if change and not self.session.map_locked and change[1] == self._map_evidence():
+            s.map, s.map_source, s.map_confidence, maps, g.map_ask, g._chip_vote = change[0]
+            g.map_candidates = list(maps)
+            self.session.save()
+        self._candidate_map = None
+        if g._open_read is not None and g._open_read["names"] == self._last_names:
+            g._open_read["correcting"] = True
 
     def starts_another(self, seen) -> bool:
         """这一帧的三选一是不是紧接着出现的另一次（界面没关、候选换了；刷新不算）：概率行换成概率表里的另一行
@@ -486,6 +504,7 @@ class SelectTracker:
             # 原文也变了才是换了一组候选，清掉确实读到过的次数。原文没变、只有名字变了（用户改正了候选等）时画面上还是这一组，
             # 照旧留着，不按改正那一帧读到的重记：那一帧刷新按钮正被挡住、读成 0 的话，之后的真刷新会被认成另一次（fresh_offer）
             if self._last_raw != old_raw:
+                self._candidate_map = None
                 self._offer_most = None
                 # 同一次连着的界面里换上来的这一组（刷新，或紧接着的另一次），上一组确实读到过 2 次以上：一次刷新到不了 0，
                 # 另一次三选一也不会比上一组少，这一组读成 0 只能是刷新按钮被挡住，按没读到算（不记进 _offer_most）。不然
@@ -506,6 +525,8 @@ class SelectTracker:
         # 同一次三选一（界面没关、概率行没变、没有换成另一次）里看到过一次，就一直按全队三选一（任务来源）算
         probs = self.table_row(seen)
         if getattr(seen, "team", False):
+            # 队伍标志不依赖角色和候选名称，等候补读时也不能占用一次升星。
+            s._release_team_gain()
             if self._team_select is None or probs is not None:
                 self._team_select = (probs,)
         elif self._team_select is not None and (probs is None or self._team_select[0] in (None, probs)):
@@ -559,7 +580,13 @@ class SelectTracker:
                     self._note_unadvised(reasons, seen)
             return s._event("unreadable", problems=problems, raw=list(seen.raw))
 
+        before = self._map_evidence()
         s._map_from_chips(names)
+        after = self._map_evidence()
+        if before != after:
+            if self._candidate_map and self._candidate_map[1] == before:
+                before = self._candidate_map[0]
+            self._candidate_map = before, after
         s._difficulty_changed()  # 地图专属筹码推定出的地图、这次的概率行都会改变本局难度
         if s.hero_source == "pending":
             # 角色待识别时不给推荐（按上一局的角色算可能完全不对），请用户选择角色。立绘认出的是新角色（game.new_hero）时
@@ -584,7 +611,9 @@ class SelectTracker:
         # 来源的依据（by）也参与判断：同一次三选一里后来才认准来源（例如这时才认出自己在玩家列表第几行、横幅对上了）、
         # 局面却没变时也重发一次，推荐照搬算过的（AdviceMemo），推荐日志、悬浮窗按后一条记来源
         # 这一局关没关按流派自动换方案也参与：关了以后推荐上的候选提示（switch_tags）跟着去掉，推荐本身照搬算过的
-        key = (names, state, plan, graded, by, bool(s.game.school_scheme_off))
+        # 备用方案的编辑只影响换用提示，分值仍可复用。
+        tags = s.switch_tags(names) if plan is not None else []
+        key = (names, state, plan, graded, by, bool(s.game.school_scheme_off), tuple(tags))
         if key == self._last_key:
             # 局面没变就不重复给推荐。同一组候选后来读全了（上一次推荐时的识别提示有的这一帧已经没有了），重发一次，
             # 去掉过时的提示；这一帧新冒出的提示（读全以后又偶尔读错）不添上：只留上一次就有、这一帧仍有的。
@@ -595,6 +624,12 @@ class SelectTracker:
                 return None
             problems = kept
         # 星数只认玩家列表上读到的（on_stars）；概率行推出的星数只用于这一次推荐，不记下来
+        failure = self._failed_advice
+        if failure and failure[0] == key:
+            if failure[1] >= 3 or time.monotonic() < failure[2]:
+                return None
+        else:
+            self._failed_advice = None
         made = self._advise(seen, names, rarity, state, plan, unsure, key)
         if made is None:
             # 在锁外算的这段时间里，别的线程跑过三选一（按新方案重算、改正候选、撤销新一局）或改了会影响推荐的状态（角色、
@@ -618,7 +653,7 @@ class SelectTracker:
                         difficulty_source=s.difficulty_info.source, owned_sources=owned_sources,
                         owned_panel=owned_panel, source_by=by, teammate_guesses=s.teammate_guesses(),
                         report_info=s.report_info(seen),
-                        switch_tags=s.switch_tags(e.chip.name for e in advice.evals) if plan is not None else [])
+                        switch_tags=tags)
 
     def _advise(self, seen, names: tuple, rarity, state, plan, unsure: bool, key):
         """算这一帧的推荐（_compute）：当前星数的一份；星数拿不准（unsure，见 first_star）时另算高一星的一份；按方案计算时
@@ -632,8 +667,8 @@ class SelectTracker:
         识别流程一起交出。
         同样的输入在这次三选一里算过的（AdviceMemo）照搬，不用放开锁。
         记下的先后和在锁里一口气算完时相同：去重键、刷新次数在算好以后记，中间没有人读它们；高一星的局面先建好，
-        它不改状态，也不受刷新次数影响（读不出刷新次数时它按默认值算，那时也不记刷新次数）。算推荐出错时同样照这个先后记下
-        （去重键一定记，当前星数的那一份算好了才记刷新次数），再把错误交给调用方。"""
+        它不改状态，也不受刷新次数影响（读不出刷新次数时它按默认值算，那时也不记刷新次数）。算推荐出错时只记单独的重试期限，
+        避免整次三选一都没有推荐，也避免每帧都报同一个错。"""
         s = self.session
         up = s.build_state(seen, star_shift=1) if unsure else None
         rarity_key = tuple(rarity) if rarity else None
@@ -646,21 +681,27 @@ class SelectTracker:
         known = {st: memo.defaults.get((names, st, rarity_key)) for st in (state, up) if st is not None}
         lock = _OUTSIDE.get()
         version = (self._runs, s._edits)
-        stage = [0]  # 1：当前星数的那一份算好了
         learned: list = []
         try:
             with _released(lock):
                 begin = time.monotonic()
                 try:
-                    made = _compute(s.db, names, rarity, state, up, plan, known, stage, learned)
+                    made = _compute(s.db, names, rarity, state, up, plan, known, learned)
                 finally:
                     perfstats.record("advice", (time.monotonic() - begin) * 1000.0)
-        finally:
-            fresh = lock is None or self._unchanged(version, plan)
-            if fresh:
-                self._last_key = key
-                if stage[0]:
-                    s._observe_rerolls(state, seen)
+        except Exception:
+            if lock is None or self._unchanged(version, plan):
+                previous = self._failed_advice
+                count = previous[1] + 1 if previous and previous[0] == key else 1
+                self._failed_advice = key, count, time.monotonic() + count
+                if count > 1:
+                    return None
+            raise
+        fresh = lock is None or self._unchanged(version, plan)
+        if fresh:
+            self._failed_advice = None
+            self._last_key = key
+            s._observe_rerolls(state, seen)
         memo.remember(inputs, made, learned)
         return made if fresh else None
 
@@ -692,6 +733,7 @@ class SelectTracker:
         names = self._last_names
         offer, raw = list(names or ()), self._last_raw
         self._last_key = self._last_names = None
+        self._candidate_map = self._failed_advice = None
         picked, self._selected = self._selected, None
         item, self._unadvised = self._unadvised, None  # 先取走：记账出错时也不并进下一次三选一的那一项
         ev = self.session._select_closed(names, offer, raw, picked)

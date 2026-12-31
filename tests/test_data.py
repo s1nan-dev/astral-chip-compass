@@ -93,10 +93,10 @@ class DataTest(unittest.TestCase):
                            ("放大镜", "攻击"), ("汉娜人偶", "辅助")):  # 地图专属，按职业标签进了池表
             with self.subTest(chip=name):
                 self.assertEqual(chips[name].pools, (pool,))
-        # 池表一共 12 格（4 个池 × 蓝紫金），列了 67 个位置、56 个不同的筹码（11 个同时在两个池里）
+        # 池表一共 12 格（4 个池 × 蓝紫金），列了 69 个位置、58 个不同的筹码（11 个同时在两个池里）
         in_pools = [c for c in chips.values() if c.pools]
-        self.assertEqual(len(in_pools), 56)
-        self.assertEqual(sum(len(c.pools) for c in in_pools), 67)
+        self.assertEqual(len(in_pools), 58)
+        self.assertEqual(sum(len(c.pools) for c in in_pools), 69)
 
     def test_heroes(self):
         h = self.db.heroes["邦妮"]
@@ -198,7 +198,7 @@ class DataTest(unittest.TestCase):
         """data/meta.json 只写一个资料同步日期 data_date（合法日期），关于窗口显示的日期取它。"""
         meta = _data("meta.json")
         self.assertEqual(list(meta), ["data_date"])
-        self.assertEqual(meta["data_date"], "2026-12-10")
+        self.assertEqual(meta["data_date"], "2026-12-31")
         from datetime import date
         date.fromisoformat(meta["data_date"])
         self.assertEqual(self.db.meta, meta)
@@ -228,16 +228,18 @@ class DataTest(unittest.TestCase):
         self.assertEqual((info["水乡古镇"].cap_for(NORMAL), info["水乡古镇"].cap_for(None)), (20, 16))
         self.assertEqual([info["水乡古镇"].cap_for(None, d) for d in ("普通", "困难", "噩梦", "疯狂", "极限")],
                          [20, 18, 17, 16, 16])
-        # 极限难度（只有这三张地图有，照游戏内核对）：进度上限和筹码任务数另记（MapInfo.extreme_cap、extreme_tasks）
+        # 极限难度（只有这四张地图有，照游戏内核对）：进度上限和筹码任务数另记（MapInfo.extreme_cap、extreme_tasks）
         extreme = {n: (m.extreme_cap, m.extreme_tasks) for n, m in info.items() if m.extreme_cap or m.extreme_tasks}
-        self.assertEqual(extreme, {"星趴·梦想号": (18, 3.0), "御魂庆典": (17, 4.0), "水乡古镇": (16, 5.0)})
+        self.assertEqual(extreme, {"星趴·梦想号": (18, 3.0), "御魂庆典": (17, 4.0), "水乡古镇": (16, 5.0),
+                                   "魔法学院": (16, 5.0)})
         self.assertEqual(info["御魂庆典"].cap_for(None, "极限"), 17)
-        self.assertEqual(info["魔法学院"].cap_for(None, "极限"), 16)  # 没有极限难度：照不知道具体难度，取疯狂一列
+        self.assertEqual(info["魔法学院"].cap_for(None, "极限"), 16)
+        self.assertEqual(info["森秋幻境"].cap_for(None, "极限"), 17)  # 没有极限难度：照不知道具体难度，取疯狂一列
         # 一局的筹码任务数：普通到疯狂的（chip_tasks，极限才有的任务不算；有路线分支时取平均），知道是极限时才用极限的
         self.assertEqual(info["御魂庆典"].chip_tasks, 3)
         self.assertEqual(info["水乡古镇"].chip_tasks, 3)
         self.assertEqual([info["御魂庆典"].tasks_for(d) for d in (None, "困难", "疯狂", "极限")], [3, 3, 3, 4])
-        self.assertEqual(info["魔法学院"].tasks_for("极限"), 3)
+        self.assertEqual([info["魔法学院"].tasks_for(d) for d in (None, "疯狂", "极限")], [3, 3, 5])  # 选举后每条线多两条
         self.assertEqual(info["魔法学院"].chip_tasks, 3)
         self.assertEqual(info["龙宫游乐园"].chip_tasks, 4)  # 通用 2 + 一条路线 2（收集葫芦直接发放筹码，不算）
         self.assertEqual(info["园林中庭"].chip_tasks, 4)
@@ -249,6 +251,7 @@ class DataTest(unittest.TestCase):
         self.assertEqual(info["水乡古镇"].task_level_shares("噩梦"), ((1, 1 / 3), (2, 1 / 3), (3, 1 / 3)))
         self.assertEqual(info["御魂庆典"].task_level_shares("极限"), ((1, 1 / 3), (2, 1 / 3), (3, 1 / 3)))  # 极限没写，按困难
         self.assertEqual(info["魔法学院"].task_level_shares("噩梦"), ((1, 1 / 6), (2, 2 / 3), (3, 1 / 6)))
+        self.assertEqual(info["魔法学院"].task_level_shares("极限"), ((1, 1 / 5), (2, 1 / 5 * 3), (3, 1 / 5)))
         got = info["园林中庭"].task_level_shares("普通")
         for level, want in ((1, 0.25), (2, 5 / 12), (3, 1 / 3)):
             self.assertAlmostEqual(dict(got)[level], want)
@@ -274,6 +277,19 @@ class DataTest(unittest.TestCase):
         self.assertEqual(m["院长的茶会"].scope, "海选赛运动场")
         self.assertNotIn("智械冲击（Rise of the Robots）", m)  # 组件带来的地图事件不是组件
         self.assertEqual(m["雷云"].hint, "")
+        # 魔法学院：所有难度都抽畸变组件，只在这张地图出现的有六个（其中特化防御、魔法课堂、竞选募款只在极限）
+        self.assertEqual({n for n, x in m.items() if x.scope == "魔法学院"},
+                         {"特化防御", "魔法课堂", "竞选募款", "检查作业", "争分夺秒", "强制会费"})
+        self.assertEqual(m["海盗王的号令"].scope, "星趴·梦想号、魔法学院")
+        self.assertEqual({m[n].hant for n in ("检查作业", "争分夺秒", "强制会费")}, {"檢查作業", "爭分奪秒", "強制會費"})
+
+    def test_academy_chips(self):
+        """魔法学院后来加的两张专属筹码：进三选一（不是发放的），地图、稀有度、职业、内置推荐的角色照游戏内核对。"""
+        a, b = self.db.chips["甜点旗帜"], self.db.chips["剑盾挂坠"]
+        self.assertEqual((a.rarity, a.maps, a.granted, a.base, a.pools), ("金", ("魔法学院",), False, 50, ("卡牌",)))
+        self.assertEqual(a.fit, {"小町", "赛克斯"})
+        self.assertEqual((b.rarity, b.maps, b.granted, b.pools), ("紫", ("魔法学院",), False, ("攻击",)))
+        self.assertFalse(b.fit | b.fit_minor)
 
     def copy_data(self, synergy_text: str) -> Path:
         """把 data/ 复制到程序目录的临时文件夹里，换上给定的 synergy.toml。"""

@@ -211,6 +211,8 @@
 
 ## test_scheme_school_switch.py：对局里按已进入的流派自动换筹码方案（悬浮窗这一层）
 
+按地图换用后又按流派换用时，从导入窗口明确选用地图方案，重读文件确认已保存，并停止本局两种自动换用。
+
 - **测试观点**：`OverlaySchoolSchemeTest` 一个测试类——三选一开着时走偏（已有筹码里进了方案锁住的流派），按换成的方案立即重算，出一次性提示「已进入「标记」流派：已换用「乙」」（`SCHOOL_SCHEME_SWITCHED`，只出一次），方案下拉框是换成的那套、保存的方案不变；「提示」卡片里那一行「本局按已进入的流派换用了「乙」」（键 `school_switch`，级别 info，在 `scheme` 这一块），按钮「换回原来的」悬停写换回的那套；识别记录记一条 scheme（via 为 school，带已进入的流派）；诊断包里有按哪些流派换的、换之前的那套、关没关。点「换回原来的」（`revert_school_scheme`）换回、重算、出 `SCHOOL_SCHEME_REVERTED`、不改方案文件，这一局不再按流派换，按地图换照常。先按地图换、再按流派换时只显示按流派那一行（换回的是按地图换上的那套），换回以后显示按地图那一行、不再另出按地图换的提示。按地图换着、保存的那套按已有筹码看已经走偏时，点按地图那一行的「换回原来的」（或在方案下拉框里选回保存的那套）：留在保存的那套上，两种都不再自动换，不会立刻又按流派换走。方案下拉框里：选正在用的那套什么都不做；选回换之前的那套等于点了「换回原来的」；换了另一套，记下这个角色用它，这一局按地图、按流派都不再自动换。候选卡片上的灰色标签：标在乙里是必选、推荐的候选上（「方案「乙」的必选」「方案「乙」的推荐」，灰色，悬停写选了以后自动换用乙），选了不走偏的不标；卡片的先后、其余标签和不加标签时一样；关掉按流派换以后重算出的推荐上没有标签；方案名长时写「另一套方案的必选」，标签不把卡片撑宽。本局结束回到保存的方案，那一行收起。新加的几句繁体界面下的写法在 `test_hant_cards.py`（`test_school_switch_texts`）里核对。
 - **检证对象**：`advisor/ui/overlay.py`（`_follow_scheme`、`revert_school_scheme`、`_use_scheme`、`_schemes_state`，提示行的动作表）、`advisor/ui/overlay_parts/notices.py`（`school_switch` 那一行）、`advisor/ui/overlay_parts/state.py`（`SessionView.school_switched`、`scheme_schools`、`before_scheme`、`school_switch`、`take_view`）、`advisor/ui/overlay_parts/wording.py`（`SCHOOL_SCHEME_*`）、`advisor/ui/text.py`（`switch_pills`、`option_views` 的 `tags`、`SWITCH_TAG_*`）、`advisor/ui/overlay_parts/advice_card.py`（把推荐事件的 `switch_tags` 交给 `option_views`）；记账那一层见[对局记录](session.md)的同名一节。
 - **什么时候要跑**：改了按流派换方案在悬浮窗上的部分（一次性提示、那一行和「换回原来的」、方案下拉框里手动换、诊断包、候选的灰色标签），或 `Session.scheme_choice`、`take_school_switch`、`stop_school_scheme`、`switch_tags` 以后；改按地图换方案的界面时也一起跑。
@@ -277,6 +279,8 @@
 
 ## test_overlay_watcher.py：后台识别线程（取帧、暂停、统计、出错提示）
 
+跨客户端后，旧帧再次取得会话锁时不能写入新对局，新帧仍能正常记账。
+
 - **测试观点**：从六个测试类检查——① `WatcherTest`：按热键要求的那一帧识别完发 `capture_done`（画面没变、Session 不发事件时，界面靠它收起「正在识别…」）。② `WatcherCaptureTest`：后台线程用取帧对象取帧——截取状态在线程开始和每次变了时发 `capture_changed`；暂时没有画面（`NoFrame`）不当出错；取帧出错不退出、下次照常；线程结束关掉取帧对象；找不到窗口/最小化按约定两句原样显示、不算出错、不记错误记录；别的运行期错误按截取出错提示固定的中文、原文只进错误记录；窗口换了下次取帧前请取帧对象再试一次；取帧统计与识别统计按时间记录（识别统计紧跟在取帧统计后面）；等待前先请取帧对象关掉空闲的会话并按它给的秒数设上限。③ `WatcherPauseTest`：暂停时不取帧，按热键时也收起「正在识别…」；线程结束关掉取帧对象。④ `RecogErrorTextTest`：识别出错只发固定中文（不带报错原文）、原文只进错误记录；每一项各自去重（这次运行只提示一次，距这一项上一次出错满 10 分钟再提示）；同一帧几项合成一句；没有界面叫法的几项合成笼统那一句；建取帧对象出错时提示固定中文、错误记录照记。⑤ `WatcherPlatformTest`：取帧对象和快速盯绿框的取帧对象按自己的端去找窗口，不给端时照旧。⑥ `WatcherSwitchPlatformTest`：运行中换端——下一圈开始前关掉现在的取帧对象、按新的端重建，快速盯绿框的也一起换，正在识别的那一帧不受影响，和现在的值相同时不做事；两张悬浮窗共用的牌子（`select_board`）交给建好的识别流程，识别流程重建、线程结束时换下来的那一份在牌子上擦掉（`test_board_handed_to_processor`）。
 - **检证对象**：`advisor/ui/overlay_parts/watcher.py`（`Watcher` 的 `run`、`trigger`、`set_paused`、`stop`、`set_platform`，以及 `capture_changed`/`status`/`capture_done`/`recog_error` 信号、`_emit_recog`/`_emit_recog_items`、`_log_grab_stats`/`_log_recog_stats`、`_idle_wait`、`_open_source`）、`advisor/ui/overlay_parts/wording.py`（`RECOG_CAPTURE`/`RECOG_FRAME`/`RECOG_ITEM`/`RECOG_ITEMS`/`RECOG_REPEAT_S`/`RECOG_STARTUP`、`recog_items_text`）、`advisor/ui/screen.py`（`FrameSource`、`NoFrame`、截取状态）、`advisor/vision/pipeline.py`（`FrameProcessor`、`platform`）、`advisor/vision/capture.py`（`WindowGone`、`NOT_FOUND`、`NOT_FOUND_ONE`、`MINIMIZED`）、`advisor/vision/window_capture.py`（`init_thread`）。
 - **什么时候要跑**：改了后台识别线程的取帧、暂停、换端、截取状态上报、取帧/识别统计、识别出错提示与去重，或改这几句文案时。
@@ -294,6 +298,8 @@
   - `WatcherPlatformTest`／`WatcherSwitchPlatformTest` 失败 → 取帧对象没按这一张跟的端找窗口，或运行中换端时没关旧的、没按新的重建、快速盯绿框的取帧对象没跟着换（`watcher.py` 的 `_open_source`、`set_platform`）。
 
 ## test_lanes.py：两张悬浮窗的接线（`advisor/ui/overlay_parts/lanes.py`）
+
+Steam 与 TapTap 使用不同角色、已有筹码和方案，双开切到仅 TapTap 再切回双开和 Steam。核对第一条推荐、对局编号、推荐日志、热键和迟到的旧事件。单端换到尚未识别的客户端时，先收起原推荐，等认出角色。
 
 - **测试观点**：
   - `StartupTest`：不是同时识别时只有一张、识别线程按设置找窗口；设置是「Steam端+TapTap端」时建两张，第一张的识别线程固定 Steam、第二张固定 TapTap；第二张用 `LaneSettings`、不交解锁记录（`records.track` 为假）、提示行只留本局（`notice_model.lane_only`）、Dialogs 和更新是第一张那份；两张的本局状态各一份。启动时两张各起一次跟随计时器，不多起。这里传的 `Services()` 没有推荐日志模块，所以第二张的 `services.logbook` 为 None。两张的识别线程共用同一块「谁的三选一正显示着」的牌子（`Lanes.select_board`，`vision.pipeline.SelectBoard`），运行中加上的第二张也是同一块。文字识别线程数的自检看第一张的识别线程和前台状态，对局看现在各张的 Session，第二张收掉以后只看第一张（`test_ocr_check_sees_every_lane`）。
@@ -357,6 +363,10 @@
   - `SettingsTest.*` 失败 → 设置窗口里识别画面一行的显示（什么时候有）、文案或旧设置字段的处理改了。
 
 ## test_overlay_advice.py：推荐卡片上的理由、「刷新」那一行和同系列上位替代
+
+手动改正提供唯一地图依据的候选后，检查地图、按图换用的方案和首推一起恢复。改正左格导致任务来源变化时，核对星币计数和循环往复到期轮次。
+
+同一组候选暂时读不到次数、或读到 0 次又恢复原次数时，核对绿框仍按手动改正的名字入账。最后一次刷新换了候选，清除旧的改名。
 
 - **测试观点**：
   - 改正识别有误的候选筹码后，同一个筹码三选一画面（下称三选一）之后的每一帧都按改正后的名字算推荐、记录选择也用改后的名字；三选一关闭或刷新（剩余次数变了）后改正作废（`FixCandidateTest`）。

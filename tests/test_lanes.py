@@ -29,6 +29,7 @@ from advisor.ui.overlay_parts.follow import WindowFollower
 from advisor.ui.overlay_parts.geometry import PLACE_GAP, live_placement, overlay_position
 from advisor.ui.overlay_parts.lane_settings import LaneSettings
 from advisor.ui.overlay_parts.lanes import Lanes
+from advisor.ui.overlay_parts.watcher import Watcher, _FrameEvents
 from advisor.ui.overlay_parts.wording import BLOCKED_HOTKEY
 from advisor.ui.services import Services
 from advisor.ui.text import tip_paragraphs_html
@@ -113,24 +114,33 @@ class Base(unittest.TestCase):
         self.watchers = []
         self.windows = []
 
-    def make(self, platform=None, two=False, title="凛", store=None, services=None, hidden=(), tray=None):
-        """hidden、tray：这一次启动时收在托盘里的几张、托盘图标建没建出来（tray 不为 None 时照 main() 调 finish_hidden_start）。"""
-        shared = UiSettings(hero=title, platform=platform)
+    def make(self, platform=None, two=False, title="凛", store=None, services=None, hidden=(), tray=None,
+             manual=False, watcher_factory=None, probe_game=None):
+        """hidden、tray：这一次启动时收在托盘里的几张、托盘图标建没建出来（tray 不为 None 时照 main() 调 finish_hidden_start）。
+        watcher_factory、probe_game：换掉识别线程和前台状态的假探针。"""
+        shared = UiSettings(hero=title, platform=platform, manual=manual)
         shared.save(self.path)
         session = OverlaySession(self.db, shared, self.path)
         window = Overlay(self.db, session, self.lock, services=services or Services(), store=store)
         window.native = False
         self.windows.append(window)
 
-        def factory(db, session_, lock, manual=False, platform=None, **_):
-            watcher = FakeWatcher(platform=platform)
-            self.watchers.append(watcher)
-            return watcher
+        if watcher_factory is None:
+            def factory(db, session_, lock, manual=False, platform=None, **_):
+                watcher = FakeWatcher(platform=platform)
+                self.watchers.append(watcher)
+                return watcher
+        else:
+            def factory(db, session_, lock, manual=False, platform=None, **_):
+                watcher = watcher_factory(db, session_, lock, manual=manual, platform=platform)
+                self.watchers.append(watcher)
+                return watcher
 
         lanes = Lanes(app=APP, primary=window, primary_session=session, lock=self.lock,
                       db=self.db, services=window.services, store=store, hotkey=self.fake_hotkey,
                       state_file=self.path, record=False, watcher_factory=factory,
-                      expected_capture=lambda: "window", probe_game=lambda **kw: None, hidden=hidden)
+                      expected_capture=lambda: "window",
+                      probe_game=probe_game if probe_game is not None else (lambda **kw: None), hidden=hidden)
         lanes.wire_primary()
         if two:
             lanes.add_secondary()
@@ -453,6 +463,64 @@ class SwitchTest(Base):
         self.assertEqual(self.watchers[0].platform, None)
         self.assertIs(lanes.primary.window, primary)
 
+    def test_switch_keeps_game_and_log_by_client(self):
+        logbook = FakeLaneLogbook()
+        lanes = self.make(platform=BOTH, two=True, services=Services(logbook=logbook))
+        first, second = lanes.primary, lanes.secondary
+        w, shared = first.window, first.session.settings
+        names = ("标靶", "拳击手套-初级", "大背包")
+        for lane, hero, owned in ((first, "芬妮", "缓冲盾牌"), (second, "凛", "电流剑")):
+            lane.session.set_hero(hero)
+            lane.session.set_owned([owned])
+            lane.session.scheme_for = lambda h: Scheme(hero=h, name=h, tiers={
+                ("大背包" if h == "芬妮" else "拳击手套-初级"): "core"})
+        line = logbook.lane(TAPTAP)
+        line.game = "tap-game"
+        old = first.session.on_frame(frame(names))
+        w.handle(old)
+        second.window.handle(second.session.on_frame(frame(names)))
+        offer = second.window.offers.offer_id
+        w.set_platform(TAPTAP)
+        self.assertIs(w.session.settings, shared)
+        self.assertIs(w.services.logbook, line)
+        self.assertEqual(w.offers.game_id(), "tap-game")
+        w.handle_events(_FrameEvents([old], 0))
+        self.assertFalse(w.live_state.on)
+        self.assertIsNone(w.advice.last_ev)
+        ev = first.session.on_frame(frame(names))
+        self.assertEqual((ev.state.hero, tuple(ev.state.owned), ev.advice.best),
+                         ("凛", ("电流剑",), "拳击手套-初级"))
+        w.handle(ev)
+        self.assertEqual(line.offers[-1][0], offer)
+        self.assertEqual(len(logbook.offers), 1)
+        w.follower.activity = "game"
+        lanes.on_hotkey()
+        self.assertEqual((first.watcher.requests, second.watcher.requests), (1, 0))
+        w.set_platform(BOTH)
+        self.windows.append(lanes.secondary.window)
+        self.assertIs(w.services.logbook, logbook)
+        self.assertEqual(lanes.secondary.window.offers.game_id(), "tap-game")
+        self.assertEqual(lanes.secondary.session.settings.owned, ["电流剑"])
+        w.set_platform(STEAM)
+        self.assertIsNone(lanes.secondary)
+        ev = first.session.on_frame(frame(names))
+        self.assertEqual((ev.state.hero, tuple(ev.state.owned), ev.advice.best),
+                         ("芬妮", ("缓冲盾牌",), "大背包"))
+
+    def test_switch_single_waits_for_unknown_client(self):
+        lanes = self.make(platform=STEAM)
+        w = lanes.primary.window
+        names = ("标靶", "拳击手套-初级", "大背包")
+        w.session.set_hero("芬妮")
+        w.session.set_owned(["缓冲盾牌"])
+        w.handle(w.session.on_frame(frame(names)))
+        w.set_platform(TAPTAP)
+        self.assertFalse(w.live_state.on)
+        self.assertEqual(w.session.settings.owned, [])
+        self.assertEqual(w.session.on_frame(frame(names)).kind, "hero_needed")
+        w.set_platform(STEAM)
+        self.assertEqual(w.session.settings.owned, ["缓冲盾牌"])
+
     def test_remove_keeps_lane_settings(self):
         lanes = self.make(platform=BOTH, two=True)
         lanes.secondary.session.set_hero("芬妮")
@@ -600,6 +668,94 @@ class HotkeyTest(Base):
         self.assertEqual(self.fake_hotkey.calls[-1], True)
         lanes.set_platform(None)
         self.assertEqual(self.fake_hotkey.calls[-1], True)
+
+
+class HotkeyFrameDoneTest(Base):
+    """双开时按热键先叫的那一路这一帧不管成败都发 capture_done：另一路立即接着识别、恰好一次，不等到
+    PENDING_WAIT_S 超时，也不被超时再叫一次。真的识别线程、假的取帧来源和识别流程。"""
+
+    class Source:
+        """假的取帧来源：grab() 依次取 frames 里的项（异常时抛出，取完返回新的 object()）。"""
+
+        state = None
+
+        def __init__(self, frames=()):
+            self.frames = list(frames)
+            self.grabs = 0
+
+        def grab(self):
+            self.grabs += 1
+            item = self.frames.pop(0) if self.frames else object()
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        def retry(self):
+            pass
+
+        def close(self):
+            pass
+
+    def hotkey_case(self, primary_frames, expect_grabs_primary=1):
+        """手动模式双开、第一张的游戏窗口在前台：按热键先叫第一张，第二张的取帧来源只应被叫一次。超时回调记下、
+        不自动跑，之后再手动调用核一次不多叫。"""
+        source1, source2 = self.Source(primary_frames), self.Source()
+
+        def factory(db, session_, lock, manual=False, platform=None):
+            source = source1 if platform == STEAM else source2
+            return Watcher(db, session_, lock, manual=manual, source=source, platform=platform)
+
+        callbacks = []
+
+        class FakeTimer:
+            @staticmethod
+            def singleShot(ms, owner, cb):
+                callbacks.append(cb)
+
+        class NotSelect:
+            chip_select_visible = False
+
+            def __init__(self, *args):
+                pass
+
+            def process(self, img, now, force=False):
+                return []
+
+        with mock.patch("advisor.vision.pipeline.FrameProcessor", NotSelect), \
+                mock.patch.object(lanes_mod, "QTimer", FakeTimer):
+            lanes = self.make(platform=BOTH, two=True, manual=True,
+                              probe_game=lambda **kw: probe("game"), watcher_factory=factory)
+            lanes.on_hotkey()
+            end = time.monotonic() + 3
+            while source2.grabs < 1 and time.monotonic() < end:
+                APP.processEvents()
+                time.sleep(0.02)
+            time.sleep(0.2)
+            APP.processEvents()
+            self.assertEqual(source1.grabs, expect_grabs_primary)
+            self.assertEqual(source2.grabs, 1)
+            self.assertEqual(len(callbacks), 1)
+            callbacks[0]()  # 超时到点：另一张已经叫过了，不再叫
+            APP.processEvents()
+            self.assertEqual(source2.grabs, 1)
+        return lanes, source1, source2
+
+    def test_normal(self):
+        self.hotkey_case([])
+
+    def test_minimized_window_gone_triggers_other(self):
+        """先叫的那一路取帧前窗口最小化了（WindowGone）：「正在识别…」收得起来，另一路立即接着识别。"""
+        lanes, source1, source2 = self.hotkey_case([capture.WindowGone(minimized=True)])
+        self.assertEqual(source1.grabs, 1)
+        self.assertEqual(source2.grabs, 1)
+        self.assertEqual(lanes.primary.window.hotkeys.busy, "")
+
+    def test_no_frame_retries_then_triggers_other(self):
+        """先叫的那一路暂时没有画面（NoFrame）重取两次后认出：这一帧完了一次，另一路只叫一次。"""
+        from advisor.ui import screen
+
+        self.hotkey_case([screen.NoFrame("暂时没有画面"), screen.NoFrame("暂时没有画面"), object()],
+                         expect_grabs_primary=3)
 
 
 class TrayTest(Base):

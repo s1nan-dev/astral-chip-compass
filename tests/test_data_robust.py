@@ -194,7 +194,9 @@ class DegradeTest(Base):
         self.assertEqual((db.map_info["魔法学院"].hant, db.map_info["魔法学院"].hant_tasks), ("", ()))
         self.assertEqual(db.mutators["狂风"].hant, "")
         # 只认简体的任务文字；简体的认法和原来一样
-        self.assertEqual(db.map_tasks["魔法学院"], ("击倒果冻战士", "击倒魔法茶壶", "击倒果冻护卫", "击倒果冻巫师"))
+        self.assertEqual(db.map_tasks["魔法学院"], ("击倒果冻战士", "击倒魔法茶壶", "击倒果冻护卫", "击倒果冻巫师",
+                                                 "击倒果冻护卫或果冻巫师", "击倒果冻决斗者", "击倒果冻大法师",
+                                                 "轮次以前学院安全官的生命值低于", "轮次以前代理院长的生命值低于"))
         self.assertEqual(db.map_tasks["幽魂暗巷"], self.db.map_tasks["幽魂暗巷"])
         for name in ("魔法学院", "幽魂暗巷"):
             self.assertEqual(db.map_task_keys[name], tuple((k,) for k in db.map_tasks[name]))

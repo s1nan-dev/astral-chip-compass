@@ -402,6 +402,16 @@ class SwitchTagTest(SchoolSwitchBase):
         super().setUp()
         self.c = self.k.add("丙", {"能量回收": "core", "标记喷罐": "first"})  # 充能、标记（排在乙后面）
 
+    def test_deleted_alternative_refreshes_visible_tags(self):
+        offer = frame(["标靶", "拳击手套-初级", "大背包"])
+        ev = self.s.on_frame(offer)
+        self.assertEqual(ev.switch_tags[0].scheme, self.k.b)
+        self.store.delete(self.k.b.id)
+        new = self.s.recompute()
+        self.assertEqual(new.switch_tags, [None] * 3)
+        self.assertIs(new.advice, ev.advice)
+        self.assertIsNone(self.s.on_frame(offer))
+
     def test_marked_core_and_first(self):
         """标靶在乙里是必选、魔法箭袋是推荐；标记喷罐在乙里只是可选（先对得上的是乙，不看丙）：不标。"""
         s, k = self.s, self.k
@@ -609,6 +619,15 @@ class OverlaySchoolSchemeTest(unittest.TestCase):
         w.refresh()
         self.assertEqual(w.scheme_box.currentText(), "甲")
         self.assertEqual(self.records(via="school"), [])
+
+    def test_use_imported_map_scheme_while_school_switched(self):
+        self.recognize(LONG)
+        self.own(["标靶"])
+        choice = self.session.scheme_choice()
+        self.assertEqual((choice.base.used, choice.used), (self.long, self.k.b))
+        self.w._use_requested(HERO, self.long.id)
+        self.assertEqual(SchemeStore(self.store.path).current(HERO).id, self.long.id)
+        self.assertTrue(self.session.game.map_scheme_off and self.session.game.school_scheme_off)
 
     def test_dropdown(self):
         """按流派换着时在方案下拉框里：选的就是正在用的乙，什么都不做；选回换之前的甲，等于点了「换回原来的」（不调

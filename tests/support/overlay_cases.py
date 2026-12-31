@@ -297,6 +297,9 @@ class FakeWatcher:
     def trigger(self):
         self.requests += 1
 
+    def change_client(self):
+        self.client_epoch = getattr(self, "client_epoch", 0) + 1
+
     def set_platform(self, platform):
         self.platform = platform
 

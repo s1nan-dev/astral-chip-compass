@@ -425,7 +425,7 @@ class Flow(unittest.TestCase):
         self.hidden_text = False  # 画面上有「您当前正处于隐藏UI状态」
         self.log: list[str] = []
 
-        def select(img, db, info=None):
+        def select(img, db, info=None, **kw):
             self.log.append("select")
             if self.names is None:
                 result = None

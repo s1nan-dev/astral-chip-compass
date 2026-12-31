@@ -16,6 +16,7 @@ import numpy as np
 
 from advisor.data import load_db
 from advisor.session import Event, Session, Settings, _event_record
+from advisor.session import panel as panel_mod
 from advisor.vision import pipeline
 from advisor.vision.hud import Hud, Pregame, Progress
 from advisor.vision.screens import TEAM_ROOM, OutOfGame
@@ -716,6 +717,106 @@ class RemoveChipTest(Clocked):
         self.assertTrue(self.s.panel_prompt_active)
         self.s.skip_panel()
         self.assertFalse(self.s.panel_prompt_active)
+
+
+class PanelDedupTest(Clocked):
+    """「查看筹码」面板的去重只管同一次面板展示：面板真正关了以后重开，照面板上的筹码改正已有筹码；翻页动画那几帧不算关了。"""
+
+    def reading(self, owned):
+        return SimpleNamespace(is_panel=True, self_tab=True, owned=list(owned), unknown_slots=0, confidence=0.99)
+
+    def turning(self):
+        return SimpleNamespace(is_panel=False, self_tab=False, owned=[], unknown_slots=0, confidence=0.0)
+
+    def test_reopen_restores_removed_chip(self):
+        """关掉面板、在助手里用「×」移出一个筹码，再打开同一面板（同样的读数）：按面板补回移出的筹码。"""
+        s = self.s
+        s.set_owned(["书签", "标靶"])
+        self.assertEqual(s.on_panel(self.reading(["书签", "标靶"])).kind, "panel_read")
+        s.on_panel(None)  # 面板关了
+        self.tick(panel_mod.RESUME_TURN_S + 0.5)
+        s.on_panel(None)
+        self.assertTrue(s.remove_chip("标靶"))
+        self.assertEqual(s.settings.owned, ["书签"])
+        ev = s.on_panel(self.reading(["书签", "标靶"]))
+        self.assertEqual(ev.kind, "panel_read")
+        self.assertEqual(s.settings.owned, ["书签", "标靶"])
+
+    def test_remove_while_open_not_undone(self):
+        """面板开着（中间夹着翻页动画那几帧）时用「×」移出面板上显示着的筹码：同一次面板展示里不照面板补回，以玩家的
+        操作为准；关了 RESUME_TURN_S 秒以上再打开才补回。"""
+        s = self.s
+        s.set_owned(["书签", "标靶"])
+        self.assertEqual(s.on_panel(self.reading(["书签", "标靶"])).kind, "panel_read")
+        self.assertTrue(s.remove_chip("标靶"))
+        self.assertIsNone(s.on_panel(self.reading(["书签", "标靶"])))
+        s.on_panel(self.turning())
+        self.tick(0.5)
+        self.assertIsNone(s.on_panel(self.reading(["书签", "标靶"])))
+        self.assertEqual(s.settings.owned, ["书签"])
+        s.on_panel(None)
+        self.tick(panel_mod.RESUME_TURN_S + 0.5)
+        s.on_panel(None)
+        self.assertEqual(s.on_panel(self.reading(["书签", "标靶"])).kind, "panel_read")
+        self.assertEqual(s.settings.owned, ["书签", "标靶"])
+
+    def test_closing_panel_keeps_restore(self):
+        """面板开着时用「×」移出一个这一页上没有的筹码，然后关掉面板：面板只是关了不算核对过，「撤销」照旧能放回。"""
+        s = self.s
+        s.set_owned(["书签", "标靶"])
+        self.assertEqual(s.on_panel(self.reading(["书签", "标靶"])).kind, "panel_read")
+        s.set_owned(["书签", "标靶", "大背包"])  # 面板读过以后又记下一个（面板上还没有）
+        self.assertTrue(s.remove_chip("大背包"))
+        s.on_panel(None)  # 面板关了
+        self.tick(panel_mod.RESUME_TURN_S + 0.5)
+        s.on_panel(None)
+        self.assertTrue(s.can_restore_chip)
+        self.assertEqual(s.restore_chip(), "大背包")
+
+    def test_reopen_waits_for_own_tab(self):
+        """关了又开、开头几帧把握不够、是队友的页签：之后读到自己的页签时照样算重开过，按面板再核对一次。"""
+        s = self.s
+        s.set_owned(["书签"])
+        reading = self.reading(["书签"])
+        self.assertEqual(s.on_panel(reading).kind, "panel_read")
+        s.on_panel(None)
+        self.tick(panel_mod.RESUME_TURN_S + 0.5)
+        self.assertIsNone(s.on_panel(SimpleNamespace(is_panel=True, self_tab=True, owned=["书签"], unknown_slots=0,
+                                                     confidence=0.1)))
+        self.assertIsNone(s.on_panel(SimpleNamespace(is_panel=True, self_tab=False, owned=[], unknown_slots=0,
+                                                     confidence=0.99)))
+        self.tick(0.1)
+        self.assertEqual(s.on_panel(reading).kind, "panel_read")
+
+    def test_reopen_reapplies_same_reading(self):
+        """面板关了 RESUME_TURN_S 秒以上再打开，读数和上次一样：照面板再核对一次（发 panel_read）；不足这么久的不再处理。"""
+        s = self.s
+        s.set_owned(["书签"])
+        reading = self.reading(["书签"])
+        self.assertEqual(s.on_panel(reading).kind, "panel_read")
+        s.on_panel(None)
+        self.tick(0.5)
+        self.assertIsNone(s.on_panel(reading))
+        s.on_panel(None)
+        self.tick(panel_mod.RESUME_TURN_S + 0.5)
+        self.assertEqual(s.on_panel(reading).kind, "panel_read")
+        self.assertIsNone(s.on_panel(reading))
+
+    def test_turning_frames_keep_dedup(self):
+        """面板开着时刚记下一个新筹码、面板上还没出现它的那几帧（中间夹着翻页动画那几帧）：同样的读数不再处理，
+        不把刚记下的筹码去掉。"""
+        s = self.s
+        s.set_owned(["书签"])
+        reading = self.reading(["书签"])
+        self.assertEqual(s.on_panel(reading).kind, "panel_read")
+        s.on_panel(None)
+        self.tick(0.5)
+        s.on_panel(self.turning())
+        self.tick(0.5)
+        self.assertEqual(self.pick(OFFER_B, slot=1).kind, "picked")
+        self.assertEqual(s.settings.owned, ["书签", "手电筒-强光"])
+        self.assertIsNone(s.on_panel(reading))
+        self.assertEqual(s.settings.owned, ["书签", "手电筒-强光"])
 
 
 # ====================================================================== 存盘
